@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { createWaterfallShader, createStreamShader, createPlumeParticles } from '../shaders/customShaders.js';
+import { addBox, makeMesh, RADIUS_WALL } from '../utils/geometry.js';
 
-export function buildSelfSufficiency(scene, pbr, getTerrainHeight) {
+export function buildSelfSufficiency(scene, pbr, getTerrainHeight, registry) {
   const group = new THREE.Group();
   group.name = 'SelfSufficiencySystems';
 
@@ -12,78 +13,74 @@ export function buildSelfSufficiency(scene, pbr, getTerrainHeight) {
     roughness: 0.88,
     color: 0x8e958f,
   });
+  concMat.userData.noise = 'concrete';
 
   const darkSteelMat = new THREE.MeshStandardMaterial({
     color: 0x3b444b,
     metalness: 0.72,
     roughness: 0.36,
   });
+  darkSteelMat.userData.noise = 'metal';
 
   // =========================================================================
-  // 1. SMALL DAM ENERGY SYSTEM (X: -22, Z: -4.2) — Western Forest Ravine
+  // 1. SMALL DAM ENERGY SYSTEM (X: -22, Z: -4.2) — Fixed water alignment (M14!)
   // =========================================================================
   const damGroup = new THREE.Group();
   damGroup.position.set(-22, 0, -4.2);
 
-  // Mossy concrete weir wall spanning the stream gorge
-  const weir = new THREE.Mesh(new THREE.BoxGeometry(10.8, 3.6, 1.45), concMat);
-  weir.position.set(0, -0.3, 0);
-  weir.castShadow = true;
-  weir.receiveShadow = true;
-  damGroup.add(weir);
-  // Concrete abutment flanks
+  addBox(damGroup, 10.8, 3.6, 1.45, concMat, 0, -0.3, 0, { radius: RADIUS_WALL, surface: 'concrete', registry });
   [-5.2, 5.2].forEach((ax) => {
-    const abut = new THREE.Mesh(new THREE.BoxGeometry(1.4, 4.4, 2.8), concMat);
-    abut.position.set(ax, 0.1, 0.4);
-    damGroup.add(abut);
+    addBox(damGroup, 1.4, 4.4, 2.8, concMat, ax, 0.1, 0.4, { radius: 0.03, surface: 'concrete', registry });
   });
 
-  // Animated GLSL Cascading Waterfall
+  // Animated fog-aware GLSL waterfall aligned cleanly from upper pool crest to plunge pool
   const waterfallMat = createWaterfallShader();
-  const wfPlane = new THREE.Mesh(new THREE.PlaneGeometry(6.8, 3.1), waterfallMat);
-  wfPlane.position.set(0, -0.45, 0.82);
+  const wfPlane = new THREE.Mesh(new THREE.PlaneGeometry(6.8, 2.65), waterfallMat);
+  wfPlane.position.set(0, -0.52, 0.80);
   wfPlane.rotation.x = -0.14;
   damGroup.add(wfPlane);
 
-  // Upper reservoir & lower plunge stream shaders
   const streamMat = createStreamShader();
-  const upperPool = new THREE.Mesh(new THREE.PlaneGeometry(10.2, 16), streamMat);
+  // Upper reservoir sits neatly behind weir crest (Z < -0.7, Y = 0.72)
+  const upperPool = new THREE.Mesh(new THREE.PlaneGeometry(8.2, 13.5), streamMat);
   upperPool.rotation.x = -Math.PI / 2;
-  upperPool.position.set(0, 1.05, -8.5);
-  const lowerPool = new THREE.Mesh(new THREE.PlaneGeometry(10.2, 22), streamMat);
+  upperPool.position.set(0, 0.72, -7.45);
+  // Lower plunge pool starts cleanly in front of weir (Z > +0.9, Y = -1.68 -> no terrain z-fight!)
+  const lowerPool = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 17.5), streamMat);
   lowerPool.rotation.x = -Math.PI / 2;
-  lowerPool.position.set(0, -1.85, 11.8);
+  lowerPool.position.set(0, -1.68, 9.75);
   damGroup.add(upperPool, lowerPool);
 
-  // Rising frothy waterfall mist
   const wfMist = createPlumeParticles(pbr.softGlow, {
     count: 65,
     color: 0xd0e2f0,
     size: 0.95,
     opacity: 0.18,
-    spread: 6.2,
+    spread: 6.0,
     height: 2.2,
     speed: 0.55,
   });
-  wfMist.points.position.set(0, -1.7, 1.35);
+  wfMist.points.position.set(0, -1.62, 1.35);
   damGroup.add(wfMist.points);
 
-  // Micro-hydro concrete powerhouse box & steel penstock pipe
-  const hydroHouse = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.1, 2.4), concMat);
-  hydroHouse.position.set(4.5, -0.9, 2.1);
-  const penstock = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 2.8, 12), darkSteelMat);
-  penstock.rotation.x = Math.PI * 0.44;
-  penstock.position.set(3.8, -0.3, 1.0);
-  damGroup.add(hydroHouse, penstock);
+  addBox(damGroup, 2.6, 2.1, 2.4, concMat, 4.5, -0.9, 2.1, { radius: 0.03, surface: 'concrete', registry });
+  const penstock = makeMesh(new THREE.CylinderGeometry(0.28, 0.28, 2.8, 12), darkSteelMat, {
+    collide: true,
+    surface: 'metal',
+    pos: [3.8, -0.3, 1.0],
+    rot: [Math.PI * 0.44, 0, 0],
+  });
+  damGroup.add(penstock);
+  if (registry) registry.addStaticCollider(penstock);
 
-  // Subtle moonlight highlight so waterfall cascade glistens beautifully in night view!
-  const damLight = new THREE.PointLight(0x9ac0de, 38, 22, 1.3);
+  const damLight = new THREE.PointLight(0x9ac0de, 38, 24, 1.3);
   damLight.position.set(0, 2.5, 6.2);
   damGroup.add(damLight);
+  if (registry) registry.registerLight('exterior', damLight);
   group.add(damGroup);
 
   // =========================================================================
-  // 2. WINDMILL (X: +23, Z: -20) — Towering Above Northeast Pine Ridge
+  // 2. WINDMILL (X: +23, Z: -20)
   // =========================================================================
   const windY = getTerrainHeight(23, -20);
   const windGroup = new THREE.Group();
@@ -94,20 +91,26 @@ export function buildSelfSufficiency(scene, pbr, getTerrainHeight) {
     metalness: 0.45,
     roughness: 0.42,
   });
-  const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.72, 24, 16), whiteSteel);
-  tower.position.y = 12;
-  tower.castShadow = true;
+  whiteSteel.userData.noise = 'metal';
+  const tower = makeMesh(new THREE.CylinderGeometry(0.32, 0.72, 24, 16), whiteSteel, {
+    collide: true,
+    cast: true,
+    receive: true,
+    surface: 'metal',
+    pos: [0, 12, 0],
+  });
   windGroup.add(tower);
+  if (registry) registry.addStaticCollider(tower);
 
-  // Base concrete pad
-  const pad = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.5, 0.6, 12), concMat);
-  pad.position.y = 0.1;
+  const pad = makeMesh(new THREE.CylinderGeometry(2.2, 2.5, 0.85, 12), concMat, {
+    collide: true,
+    surface: 'concrete',
+    pos: [0, 0.05, 0],
+  });
   windGroup.add(pad);
+  if (registry) registry.addStaticCollider(pad);
 
-  // Nacelle & aviation red beacon
-  const nacelle = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 2.8), whiteSteel);
-  nacelle.position.set(0, 24.1, 0.2);
-  windGroup.add(nacelle);
+  addBox(windGroup, 1.1, 1.1, 2.8, whiteSteel, 0, 24.1, 0.2, { radius: 0.14, collide: false });
   const beacon = new THREE.Mesh(
     new THREE.SphereGeometry(0.14, 8, 8),
     new THREE.MeshBasicMaterial({ color: 0xff3b2f })
@@ -115,7 +118,6 @@ export function buildSelfSufficiency(scene, pbr, getTerrainHeight) {
   beacon.position.set(0, 24.9, -0.6);
   windGroup.add(beacon);
 
-  // 3-Blade Spinning Rotor Hub
   const rotorHub = new THREE.Group();
   rotorHub.position.set(0, 24.1, 1.65);
   const nose = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.1, 14), whiteSteel);
@@ -132,55 +134,67 @@ export function buildSelfSufficiency(scene, pbr, getTerrainHeight) {
   }
   windGroup.add(rotorHub);
 
-  // Soft rim illumination so windmill stands out against midnight ridge sky
-  const windLight = new THREE.PointLight(0x9abbd6, 48, 34, 1.3);
+  const windLight = new THREE.PointLight(0x9abbd6, 44, 34, 1.3);
   windLight.position.set(-5.5, 23, 8);
   windGroup.add(windLight);
+  if (registry) registry.registerLight('exterior', windLight);
   group.add(windGroup);
 
   // =========================================================================
-  // 3. SOLAR ENERGY ARRAY (X: +17, Z: -13) — Hidden Rocky Clearing Outcrop
+  // 3. SOLAR ENERGY ARRAY (X: +17, Z: -13) — Per-strut terrain height (fixes M14!)
   // =========================================================================
-  const solarY = getTerrainHeight(17, -13);
-  const solarGroup = new THREE.Group();
-  solarGroup.position.set(17, solarY, -13);
-
   const solarTex = pbr.cloneTiled(pbr.solarPanels, 2, 1);
   const solarCellMat = new THREE.MeshStandardMaterial({
     map: solarTex.map,
     normalMap: solarTex.normalMap,
+    normalScale: new THREE.Vector2(0.35, 0.35),
     roughnessMap: solarTex.roughnessMap,
-    roughness: 0.24,
-    metalness: 0.52,
+    roughness: 0.36,
+    metalness: 0.45,
     color: 0xbcd0f0,
   });
+  solarCellMat.userData.noise = 'none';
+
+  const solarGroup = new THREE.Group();
+  const baseSX = 17;
+  const baseSZ = -13;
+  const baseSolarY = getTerrainHeight(baseSX, baseSZ);
 
   for (let row = 0; row < 2; row++) {
     for (let col = 0; col < 3; col++) {
-      const px = (col - 1) * 2.45;
-      const pz = (row - 0.5) * 2.55;
-      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.35, 8), darkSteelMat);
-      strut.position.set(px, 0.6, pz);
+      const wx = baseSX + (col - 1) * 2.45;
+      const wz = baseSZ + (row - 0.5) * 2.55;
+      const groundY = getTerrainHeight(wx, wz);
+      const topY = groundY + 1.25;
+      const strutH = 1.45; // embeds 0.20m firmly below exact slope height!
+      const strut = makeMesh(new THREE.CylinderGeometry(0.06, 0.08, strutH, 8), darkSteelMat, {
+        collide: true,
+        cast: true,
+        surface: 'metal',
+        pos: [wx, groundY + strutH * 0.5 - 0.20, wz],
+      });
       solarGroup.add(strut);
+      if (registry) registry.addStaticCollider(strut);
 
       const panelFrame = new THREE.Group();
-      panelFrame.position.set(px, 1.25, pz);
+      panelFrame.position.set(wx, topY, wz);
       panelFrame.rotation.x = 0.52;
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.08, 1.55), darkSteelMat);
+      addBox(panelFrame, 2.25, 0.08, 1.55, darkSteelMat, 0, 0, 0, { radius: 0.012, surface: 'metal', registry });
       const cell = new THREE.Mesh(new THREE.PlaneGeometry(2.12, 1.42), solarCellMat);
       cell.rotation.x = -Math.PI / 2;
       cell.position.y = 0.048;
-      panelFrame.add(frame, cell);
+      panelFrame.add(cell);
       solarGroup.add(panelFrame);
     }
   }
-  const solarLight = new THREE.PointLight(0x9bc4ee, 42, 18, 1.35);
-  solarLight.position.set(0, 4.8, 4.8);
+  const solarLight = new THREE.PointLight(0x9bc4ee, 38, 18, 1.35);
+  solarLight.position.set(baseSX, baseSolarY + 4.8, baseSZ + 4.8);
   solarGroup.add(solarLight);
+  if (registry) registry.registerLight('exterior', solarLight);
   group.add(solarGroup);
 
   // =========================================================================
-  // 4. RAINWATER HARVESTING COMPLEX (X: -12.5, Z: +3.5) — Outside West Wall
+  // 4. RAINWATER HARVESTING COMPLEX (X: -12.5, Z: +3.5)
   // =========================================================================
   const rainY = getTerrainHeight(-12.5, 3.5);
   const rainGroup = new THREE.Group();
@@ -194,46 +208,51 @@ export function buildSelfSufficiency(scene, pbr, getTerrainHeight) {
     metalness: 0.62,
     color: 0x768690,
   });
+  tankMat.userData.noise = 'metal';
 
-  // Concrete pad & dual 15,000L corrugated steel cistern tanks
-  const tankPad = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.3, 5.2), concMat);
-  tankPad.position.y = 0.15;
-  rainGroup.add(tankPad);
+  addBox(rainGroup, 4.4, 0.55, 5.2, concMat, 0, 0.05, 0, { radius: 0.03, surface: 'concrete', registry });
   [-1.2, 1.25].forEach((tz, i) => {
     const rad = i === 0 ? 1.15 : 0.92;
     const h = i === 0 ? 2.45 : 2.05;
-    const tank = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, h, 24), tankMat);
-    tank.position.set(0, 0.3 + h / 2, tz);
-    tank.castShadow = true;
+    const tank = makeMesh(new THREE.CylinderGeometry(rad, rad, h, 24), tankMat, {
+      collide: true,
+      cast: true,
+      receive: true,
+      surface: 'metal',
+      pos: [0, 0.32 + h / 2, tz],
+    });
     rainGroup.add(tank);
+    if (registry) registry.addStaticCollider(tank);
     const domeCap = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.85, rad + 0.04, 0.18, 24), darkSteelMat);
-    domeCap.position.set(0, 0.3 + h + 0.09, tz);
+    domeCap.position.set(0, 0.32 + h + 0.09, tz);
     rainGroup.add(domeCap);
   });
-  // First-flush & UV/carbon filter manifold pipes linking tanks
   const manPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.2, 10), darkSteelMat);
   manPipe.rotation.x = Math.PI / 2;
   manPipe.position.set(1.25, 0.72, 0.0);
   rainGroup.add(manPipe);
 
-  const rainLight = new THREE.PointLight(0x9ac0d8, 34, 15, 1.35);
+  const rainLight = new THREE.PointLight(0x9ac0d8, 32, 15, 1.35);
   rainLight.position.set(-3.2, 3.5, 2.8);
   rainGroup.add(rainLight);
+  if (registry) registry.registerLight('exterior', rainLight);
   group.add(rainGroup);
 
   // =========================================================================
-  // 5. BIOGAS DIGESTER DOME (X: +14.5, Z: +4.5) — East Woodland Clearing
+  // 5. BIOGAS DIGESTER DOME (X: +14.5, Z: +4.5)
   // =========================================================================
   const bioY = getTerrainHeight(14.5, 4.5);
   const bioGroup = new THREE.Group();
   bioGroup.position.set(14.5, bioY, 4.5);
 
-  // Concrete base ring
-  const bioBase = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.25, 0.85, 24), concMat);
-  bioBase.position.y = 0.42;
+  const bioBase = makeMesh(new THREE.CylinderGeometry(2.1, 2.25, 1.15, 24), concMat, {
+    collide: true,
+    surface: 'concrete',
+    pos: [0, 0.28, 0],
+  });
   bioGroup.add(bioBase);
+  if (registry) registry.addStaticCollider(bioBase);
 
-  // Riveted weathered dark-iron hemispherical anaerobic dome (exact match to Biogas sub-panel!)
   const domeMat = new THREE.MeshStandardMaterial({
     map: pbr.biogasSteel.map,
     normalMap: pbr.biogasSteel.normalMap,
@@ -242,12 +261,17 @@ export function buildSelfSufficiency(scene, pbr, getTerrainHeight) {
     metalness: 0.52,
     color: 0xb8a898,
   });
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(2.05, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.52), domeMat);
-  dome.position.y = 0.82;
-  dome.castShadow = true;
+  domeMat.userData.noise = 'metal';
+  const dome = makeMesh(new THREE.SphereGeometry(2.05, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.52), domeMat, {
+    collide: true,
+    cast: true,
+    receive: true,
+    surface: 'metal',
+    pos: [0, 0.82, 0],
+  });
   bioGroup.add(dome);
+  if (registry) registry.addStaticCollider(dome);
 
-  // Organic feedstock inlet chute & brass gas pressure gauge valve
   const chute = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 1.35, 12), concMat);
   chute.position.set(-2.15, 0.85, 0.4);
   chute.rotation.z = 0.25;
@@ -255,9 +279,10 @@ export function buildSelfSufficiency(scene, pbr, getTerrainHeight) {
   gasPipe.position.set(0, 3.0, 0);
   bioGroup.add(chute, gasPipe);
 
-  const bioLight = new THREE.PointLight(0xe6b078, 42, 16, 1.35);
+  const bioLight = new THREE.PointLight(0xe6b078, 38, 16, 1.35);
   bioLight.position.set(-3.2, 3.4, 3.8);
   bioGroup.add(bioLight);
+  if (registry) registry.registerLight('exterior', bioLight);
   group.add(bioGroup);
 
   scene.add(group);
@@ -266,13 +291,10 @@ export function buildSelfSufficiency(scene, pbr, getTerrainHeight) {
     waterfallMat.uniforms.uTime.value = elapsed;
     waterfallMat.uniforms.uIntensity.value = weather === 'rain' ? 1.65 : 1.0;
     streamMat.uniforms.uTime.value = elapsed;
-    wfMist.update(dt, weather === 'rain' ? 2.1 : 0.8);
+    wfMist.update(dt, weather === 'rain' ? 2.1 : 0.8, true);
 
-    // Windmill rotor speed responds to weather
     const rpmSpeed = weather === 'rain' ? 2.6 : 1.15;
     rotorHub.rotation.z -= dt * rpmSpeed;
-
-    // Blink red aviation beacon
     beacon.visible = Math.sin(elapsed * 3.1) > -0.2;
   };
 

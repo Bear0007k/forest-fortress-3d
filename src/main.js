@@ -3,14 +3,28 @@ import * as THREE from 'three';
 import { createRendererEngine } from './engine/renderer.js';
 import { createPBRFactory, referenceThumbUrl } from './textures/pbrFactory.js';
 import { createRainSystem } from './shaders/customShaders.js';
-import { buildForestAndBoundary } from './world/forestAndBoundary.js';
+import { createWorldRegistry } from './world/registry.js';
+import { createSkySystem } from './world/sky.js';
+import { buildForestAndBoundary, getTerrainHeight } from './world/forestAndBoundary.js';
 import { buildCottageExterior } from './world/cottageExterior.js';
 import { buildCozyInterior } from './world/cozyInterior.js';
+import { buildStairShaft } from './world/stairShaft.js';
 import { buildMassiveBasement } from './world/massiveBasement.js';
 import { buildBasementVaults } from './world/basementVaults.js';
 import { buildSelfSufficiency } from './world/selfSufficiency.js';
-import { createCameraDirector, PRESETS, ENERGY_SUB_PRESETS } from './controls/cameraDirector.js';
+import { createCameraDirector, PRESETS, ENERGY_SUB_PRESETS, PRESET_CAM_POSITIONS } from './controls/cameraDirector.js';
+import { createInputManager } from './input/inputManager.js';
+import { createCollisionWorld } from './physics/collisionWorld.js';
+import { createDoorAnimator } from './anim/doorAnimator.js';
+import { createPoseController } from './player/poseController.js';
+import { createPlayerController } from './player/playerController.js';
+import { createInteractionSystem } from './interaction/interactionSystem.js';
+import { createEnvironmentManager } from './app/environment.js';
+import { getZoneAt, isPointUnderRoof } from './app/zones.js';
+import { createHUD } from './app/hud.js';
 import { createAmbientAudio } from './audio/ambientAudio.js';
+import { applyGlobalSurfaceNoise } from './materials/surfaceNoise.js';
+import { runMapLint } from './debug/mapLint.js';
 
 async function boot() {
   const loader = document.getElementById('loader');
@@ -19,176 +33,217 @@ async function boot() {
 
   const container = document.getElementById('canvas-container');
   const engine = createRendererEngine(container);
-  const { scene, camera, dirLight, hemiLight, bloomPass } = engine;
+  const { scene, camera } = engine;
 
-  loaderFill.style.width = '55%';
-  loaderSub.textContent = 'Decoding Nano Banana PBR textures & normal maps...';
+  const hud = createHUD();
+  const audio = createAmbientAudio();
+  const registry = createWorldRegistry();
 
+  loaderFill.style.width = '40%';
+  loaderSub.textContent = 'Decoding AI foliage atlases, bark tiles & PBR maps…';
   const pbr = await createPBRFactory();
 
-  // Bind reference match thumbnail image
   const refImg = document.getElementById('ref-img');
   if (refImg) refImg.src = referenceThumbUrl;
 
-  loaderFill.style.width = '82%';
-  loaderSub.textContent = 'Constructing forest canopy, cottage, basement & vaults...';
+  loaderFill.style.width = '68%';
+  loaderSub.textContent = 'Constructing sky, forest canopy, cottage, spiral shaft & bunker…';
 
-  // Assemble all 3D world modules inside one continuous spatial coordinate system
-  const forest = buildForestAndBoundary(scene, pbr);
-  const cottage = buildCottageExterior(scene, pbr);
-  const interior = buildCozyInterior(scene, pbr);
-  const basement = buildMassiveBasement(scene, pbr);
-  const vaults = buildBasementVaults(scene, pbr);
-  const energy = buildSelfSufficiency(scene, pbr, forest.getTerrainHeight);
-  const rain = createRainSystem(1500);
+  // Real procedural atmospheric sky dome
+  const sky = createSkySystem(scene);
+
+  // Environment manager (smooth weather crossfades, zone light fades, fog & telemetry)
+  const env = createEnvironmentManager({
+    engine,
+    sky,
+    registry,
+    audio,
+    onWeatherChange: (w) => hud.setActiveWeather(w),
+    onTelemetryChange: (t) => hud.updateTelemetry(t),
+  });
+
+  // Pose controller (sit on sofa/chairs + Minecraft-style sleep)
+  let player = null;
+  const poseController = createPoseController({
+    env,
+    hud,
+    audio,
+    rendererEngine: engine,
+    onPoseFinish: (exitFeet, yaw, pitch) => {
+      if (player) player.teleport(exitFeet.x, exitFeet.y, exitFeet.z, yaw, pitch);
+    },
+  });
+
+  const actions = {
+    sitOn: (seat) => poseController.sitOn(seat, camera.position, camera.quaternion),
+    sleepIn: (bed) => poseController.sleepIn(bed, camera.position, camera.quaternion),
+  };
+
+  // Assemble all 3D world modules sharing one unified spatial registry
+  const forest = buildForestAndBoundary(scene, pbr, registry, PRESET_CAM_POSITIONS);
+  const cottage = buildCottageExterior(scene, pbr, registry);
+  const interior = buildCozyInterior(scene, pbr, registry, actions);
+  const stairShaft = buildStairShaft(scene, pbr, registry);
+  const basement = buildMassiveBasement(scene, pbr, getTerrainHeight, registry, actions);
+  const vaults = buildBasementVaults(scene, pbr, registry, actions);
+  const energy = buildSelfSufficiency(scene, pbr, getTerrainHeight, registry);
+
+  const rain = createRainSystem(1600);
   scene.add(rain.lines);
 
-  const interactables = [
-    ...forest.interactables,
-    ...cottage.interactables,
-    ...interior.interactables,
-    ...vaults.interactables,
-  ];
+  loaderFill.style.width = '84%';
+  loaderSub.textContent = 'Building BVH collision world & applying surface noise…';
 
-  const audio = createAmbientAudio();
+  // Apply world-space triplanar surface noise & anti-tiling globally
+  const patchedMaterials = applyGlobalSurfaceNoise(scene);
 
-  // Live UI State
-  let weather = 'night'; // 'night' | 'noon' | 'rain'
-  let xrayEnabled = false;
-  let hudVisible = true;
-  const telemetry = { hydro: 4.2, wind: 3.8, solar: 0.0, bio: 2.1, soc: 94.2, netKw: 6.2, water: 28400 };
+  // Build static + dynamic BVH collision world from registry
+  const collisionWorld = createCollisionWorld();
+  collisionWorld.build(scene, registry);
 
-  const hud = document.getElementById('hud');
-  const btnShowHud = document.getElementById('btn-show-hud');
-  const toastEl = document.getElementById('toast');
-  const promptEl = document.getElementById('interact-prompt');
-  const energySubnav = document.getElementById('energy-subnav');
-  const mainNav = document.getElementById('main-nav');
-  const btnXray = document.getElementById('btn-xray');
+  // Animated 2-stage door system (handle turn -> eased swing/slide + capsule safety)
+  const doorAnimator = createDoorAnimator({
+    registry,
+    collisionWorld,
+    audio,
+    rendererEngine: engine,
+    getPlayerCapsule: () => (player ? player.getCapsule() : null),
+  });
+  doorAnimator.init();
 
-  let toastTimer = null;
-  const showToast = (msg) => {
-    if (!msg) return;
-    toastEl.textContent = msg;
-    toastEl.classList.remove('hidden');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toastEl.classList.add('hidden'), 2200);
-  };
-
-  const applyWeather = (mode) => {
-    weather = mode;
-    rain.lines.visible = mode === 'rain';
-
-    if (mode === 'noon') {
-      // Midday sun blazing above dense canopy dome — floor stays heavily shaded!
-      dirLight.color.setHex(0xfff1d6);
-      dirLight.intensity = 2.6;
-      dirLight.position.set(12, 42, 8);
-      hemiLight.color.setHex(0x526b5c);
-      hemiLight.groundColor.setHex(0x162119);
-      hemiLight.intensity = 0.85;
-      scene.background.setHex(0x111d18);
-      bloomPass.strength = 0.12;
-      telemetry.solar = 5.6;
-      telemetry.hydro = 3.9;
-      telemetry.wind = 2.9;
-    } else if (mode === 'rain') {
-      dirLight.color.setHex(0x557594);
-      dirLight.intensity = 1.05;
-      dirLight.position.set(-16, 26, 12);
-      hemiLight.color.setHex(0x22384a);
-      hemiLight.groundColor.setHex(0x09100e);
-      hemiLight.intensity = 0.52;
-      scene.background.setHex(0x04080e);
-      bloomPass.strength = 0.20;
-      telemetry.solar = 0.2;
-      telemetry.hydro = 6.1;
-      telemetry.wind = 5.9;
-      telemetry.water = 29850;
-    } else {
-      // Midnight exact reference match with crisp deep pine readability
-      dirLight.color.setHex(0x7ba4d1);
-      dirLight.intensity = 1.65;
-      dirLight.position.set(-18, 30, 16);
-      hemiLight.color.setHex(0x365978);
-      hemiLight.groundColor.setHex(0x0d1712);
-      hemiLight.intensity = 0.72;
-      scene.background.setHex(0x060d15);
-      bloomPass.strength = 0.16;
-      telemetry.solar = 0.0;
-      telemetry.hydro = 4.2;
-      telemetry.wind = 3.8;
-      telemetry.water = 28400;
-    }
-    telemetry.netKw = telemetry.hydro + telemetry.wind + telemetry.solar + telemetry.bio - 3.9;
-
-    document.querySelectorAll('[data-weather]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.weather === mode);
-    });
-    updateTelemetryDOM();
-  };
-
-  const updateTelemetryDOM = () => {
-    document.getElementById('t-hydro').textContent = `${telemetry.hydro.toFixed(1)} kW`;
-    document.getElementById('t-wind').textContent = `${telemetry.wind.toFixed(1)} kW`;
-    document.getElementById('t-solar').textContent = `${telemetry.solar.toFixed(1)} kW`;
-    document.getElementById('t-bio').textContent = `${telemetry.bio.toFixed(1)} kW`;
-    document.getElementById('t-soc').textContent = `${telemetry.soc.toFixed(1)}% (480 kWh)`;
-    document.getElementById('t-water').textContent = `${telemetry.water.toLocaleString()} L`;
-  };
+  // Unified input manager (single global key/pointer owner)
+  let director = null;
+  let interaction = null;
 
   const setXRay = (next) => {
-    xrayEnabled = next;
-    basement.setXRay(next);
-    btnXray.classList.toggle('active', next);
+    const val = Boolean(next);
+    env.setXRay(val);
+    basement.setXRay(val);
+    hud.btnXray?.classList.toggle('active', val);
   };
 
-  const setHudVisible = (vis) => {
-    hudVisible = vis;
-    hud.classList.toggle('hud-hidden', !vis);
-    btnShowHud.classList.toggle('hidden', vis);
+  const cycleMode = () => {
+    const order = ['explore', 'orbit', 'tour'];
+    const cur = director.getMode();
+    director.setMode(order[(order.indexOf(cur) + 1) % order.length]);
   };
 
-  // Update narrative caption & active nav pills
-  const onPresetChanged = (p) => {
-    document.getElementById('hud-eyebrow').textContent = `${p.key ? p.key.padStart(2, '0') : '09'} • ${p.label.toUpperCase()}`;
-    document.getElementById('hud-title').textContent = p.title;
-    document.getElementById('hud-sub').textContent = p.subtitle;
-
-    const isEnergy = p.id.startsWith('energy_');
-    energySubnav.classList.toggle('hidden', !isEnergy);
-
-    document.querySelectorAll('#main-nav .nav-pill').forEach((btn) => {
-      const match = btn.dataset.id === p.id || (isEnergy && btn.dataset.id === 'energy_dam');
-      btn.classList.toggle('active', match);
-    });
-    document.querySelectorAll('#energy-subnav .nav-pill').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.id === p.id);
-    });
-
-    if (p.autoXRay && !xrayEnabled) {
-      setXRay(true);
-    } else if (!p.autoXRay && p.id !== 'xray' && xrayEnabled) {
-      // Keep X-Ray off on standard presets unless toggled explicitly
-    }
-    audio.updateZone(p.id, weather);
-  };
-
-  const director = createCameraDirector(
-    camera,
-    engine.renderer.domElement,
-    scene,
-    engine,
-    onPresetChanged,
-    (hovered) => {
-      if (hovered && hudVisible) {
-        promptEl.textContent = `[Click / E] ${hovered.label}`;
-        promptEl.classList.remove('hidden');
-      } else {
-        promptEl.classList.add('hidden');
+  const input = createInputManager(engine.renderer.domElement, {
+    onKeyPressed: (code) => {
+      if (code === 'Tab' || code === 'Slash') {
+        hud.toggleControlsModal();
+        return;
       }
-    }
-  );
+      if (code === 'KeyE') {
+        const msg = interaction?.trigger();
+        if (msg) hud.showToast(msg);
+        return;
+      }
+      if (code === 'KeyF') {
+        player?.toggleFlashlight();
+        return;
+      }
+      if (code === 'KeyX') {
+        setXRay(!env.isXRay());
+        return;
+      }
+      if (code === 'KeyR') {
+        hud.toggleRef();
+        return;
+      }
+      if (code === 'KeyH') {
+        hud.setHudVisible(!hud.isHudVisible());
+        return;
+      }
+      if (code === 'KeyM') {
+        const on = audio.toggle();
+        hud.btnAudio?.classList.toggle('active', on);
+        if (on) audio.updateZone(currentZone.id, env.getWeather());
+        hud.showToast(on ? 'Audio Enabled' : 'Audio Muted', 1400);
+        return;
+      }
+      if (code === 'KeyV') {
+        cycleMode();
+        hud.showToast(`Mode: ${director.getMode().toUpperCase()}`, 1400);
+        return;
+      }
+      if (code === 'Escape') {
+        hud.toggleControlsModal(false);
+        return;
+      }
+      // Number keys 1-0 jump to zone presets
+      const digit = code.startsWith('Digit') ? code.slice(5) : null;
+      if (digit !== null) {
+        const match = PRESETS.find((p) => p.key === digit);
+        if (match) {
+          if (match.autoXRay) setXRay(true);
+          director.goToPreset(match.id);
+        }
+      }
+    },
+    onCleanClick: (mouseNdc, wasLocked) => {
+      if (director.getMode() === 'explore') {
+        if (!wasLocked) {
+          input.requestLock();
+        }
+        // Also allow clicking to interact while aiming directly at prompt target
+        if (wasLocked) {
+          const msg = interaction?.trigger();
+          if (msg) hud.showToast(msg);
+        }
+      } else {
+        // Orbit / Tour clean click triggers hovered interactable (never on drag!)
+        interaction?.update(director.getMode(), mouseNdc);
+        const msg = interaction?.trigger();
+        if (msg) hud.showToast(msg);
+      }
+    },
+    onPointerLockChange: (locked) => {
+      hud.setPointerLockHintVisible(director.getMode() === 'explore' && !locked);
+    },
+  });
+
+  // First-person human player controller
+  player = createPlayerController({
+    camera,
+    scene,
+    input,
+    collisionWorld,
+    poseController,
+    audio,
+    hud,
+    getTerrainHeight,
+  });
+
+  // Occlusion-aware interaction system
+  interaction = createInteractionSystem({
+    camera,
+    registry,
+    collisionWorld,
+    poseController,
+    hud,
+  });
+
+  // Camera Director (Explore default + Orbit/Tour + preset teleports)
+  director = createCameraDirector({
+    camera,
+    domElement: engine.renderer.domElement,
+    input,
+    getPlayer: () => player,
+    onPresetChanged: (p) => {
+      hud.setCaption(
+        `${p.key ? p.key.padStart(2, '0') : '09'} • ${p.label.toUpperCase()}`,
+        p.title,
+        p.subtitle
+      );
+      hud.setActiveNav(p.id);
+      if (p.autoXRay) setXRay(true);
+    },
+    onModeChanged: (m) => {
+      hud.setActiveMode(m);
+      hud.setPointerLockHintVisible(m === 'explore' && !input.isLocked());
+    },
+  });
 
   // Build bottom navigation pills
   PRESETS.forEach((p) => {
@@ -200,177 +255,238 @@ async function boot() {
       if (p.autoXRay) setXRay(true);
       director.goToPreset(p.id);
     });
-    mainNav.appendChild(btn);
+    hud.mainNav.appendChild(btn);
   });
-
   ENERGY_SUB_PRESETS.forEach((ep) => {
     const btn = document.createElement('button');
     btn.className = 'nav-pill' + (ep.id === 'energy_dam' ? ' active' : '');
     btn.dataset.id = ep.id;
     btn.textContent = ep.label;
     btn.addEventListener('click', () => director.goToPreset(ep.id));
-    energySubnav.appendChild(btn);
+    hud.energySubnav.appendChild(btn);
   });
 
   // Toolbar event wiring
   document.querySelectorAll('[data-weather]').forEach((b) => {
-    b.addEventListener('click', () => applyWeather(b.dataset.weather));
+    b.addEventListener('click', () => env.setWeather(b.dataset.weather, 2.2));
   });
   document.querySelectorAll('[data-mode]').forEach((b) => {
-    b.addEventListener('click', () => {
-      document.querySelectorAll('[data-mode]').forEach((x) => x.classList.remove('active'));
-      b.classList.add('active');
-      director.setMode(b.dataset.mode);
-    });
+    b.addEventListener('click', () => director.setMode(b.dataset.mode));
   });
-  btnXray.addEventListener('click', () => setXRay(!xrayEnabled));
-  document.getElementById('btn-telemetry').addEventListener('click', (e) => {
-    const panel = document.getElementById('telemetry-panel');
-    panel.classList.toggle('hidden');
-    e.currentTarget.classList.toggle('active', !panel.classList.contains('hidden'));
-  });
-  const refPanel = document.getElementById('ref-panel');
-  const btnRef = document.getElementById('btn-ref');
-  const toggleRef = () => {
-    refPanel.classList.toggle('hidden');
-    btnRef.classList.toggle('active', !refPanel.classList.contains('hidden'));
-  };
-  btnRef.addEventListener('click', toggleRef);
-  document.getElementById('ref-close').addEventListener('click', toggleRef);
-  document.getElementById('btn-audio').addEventListener('click', (e) => {
+  hud.btnXray?.addEventListener('click', () => setXRay(!env.isXRay()));
+  hud.btnTelemetry?.addEventListener('click', () => hud.toggleTelemetry());
+  hud.btnRef?.addEventListener('click', () => hud.toggleRef());
+  document.getElementById('ref-close')?.addEventListener('click', () => hud.toggleRef());
+  hud.btnControls?.addEventListener('click', () => hud.toggleControlsModal());
+  document.getElementById('controls-close')?.addEventListener('click', () => hud.toggleControlsModal(false));
+  hud.btnAudio?.addEventListener('click', (e) => {
     const on = audio.toggle();
     e.currentTarget.classList.toggle('active', on);
-    if (on) audio.updateZone(director.getActivePreset().id, weather);
+    if (on) audio.updateZone(currentZone.id, env.getWeather());
   });
-  document.getElementById('btn-hide').addEventListener('click', () => setHudVisible(false));
-  btnShowHud.addEventListener('click', () => setHudVisible(true));
+  document.getElementById('btn-hide')?.addEventListener('click', () => hud.setHudVisible(false));
+  hud.btnShowHud?.addEventListener('click', () => hud.setHudVisible(true));
 
-  // Click raycast interaction
-  engine.renderer.domElement.addEventListener('click', () => {
-    const msg = director.triggerHovered();
-    if (msg) showToast(msg);
-  });
+  // Initial state: Night Exterior in Explore Mode
+  let currentZone = getZoneAt(camera.position);
+  let lastZoneLabel = currentZone.id;
+  env.setWeather('night', 0);
+  director.setMode('explore');
+  director.goToPreset('exterior', true);
 
-  // Keyboard shortcuts (1-0, E, X, R, H)
-  window.addEventListener('keydown', (e) => {
-    if (e.target.tagName === 'INPUT') return;
-    const match = PRESETS.find((p) => p.key === e.key);
-    if (match) {
-      if (match.autoXRay) setXRay(true);
-      director.goToPreset(match.id);
-      return;
-    }
-    const lower = e.key.toLowerCase();
-    if (lower === 'x') setXRay(!xrayEnabled);
-    if (lower === 'r') toggleRef();
-    if (lower === 'h') setHudVisible(!hudVisible);
-    if (lower === 'e') {
-      const msg = director.triggerHovered();
-      if (msg) showToast(msg);
-    }
-  });
+  // Sync sky dome & shadow map for first frame (visible shaders compile naturally on first render)
+  sky.update(0.016, 0, { camPos: camera.position });
+  engine.requestShadowUpdate();
 
-  // Zone-based visibility/light culling: massive FPS win on every GPU & eliminates underground/interior light bleed
-  const applyZoneVisibility = (zone) => {
-    const isExt = zone === 'exterior';
-    const isInt = zone === 'interior';
-    const isBase = zone === 'basement';
-    // Toggle interior/basement light sources strictly by active zone (xray keeps all visible)
-    interior.group.traverse((o) => {
-      if (o.isPointLight) o.visible = isInt || isExt || xrayEnabled;
-    });
-    basement.group.traverse((o) => {
-      if (o.isPointLight) o.visible = isBase || xrayEnabled;
-    });
-    vaults.group.traverse((o) => {
-      if (o.isPointLight) o.visible = isBase || xrayEnabled;
-    });
-    energy.group.traverse((o) => {
-      if (o.isPointLight) o.visible = isExt || xrayEnabled;
-    });
-    cottage.group.traverse((o) => {
-      if (o.isPointLight) o.visible = isExt || xrayEnabled;
-    });
-  };
-
+  // Fixed-timestep simulation loop (120 Hz + THREE.Timer — fixes C14!)
+  const FIXED_STEP = 1 / 120;
+  const timer = new THREE.Timer();
+  let acc = 0;
+  let elapsed = 0;
   let loopPaused = false;
 
-  // Deterministic Verification API
+  const stepFixed = (dt) => {
+    doorAnimator.fixedUpdate(dt);
+    const isExplore = director.getMode() === 'explore';
+    player.fixedUpdate(dt, isExplore);
+  };
+
+  const renderOnce = (dt) => {
+    currentZone = getZoneAt(camera.position);
+    sky.update(dt, elapsed, { camPos: camera.position });
+    env.update(dt, elapsed, currentZone);
+
+    // Update HUD zone caption dynamically when player walks between zones!
+    if (director.getMode() === 'explore' && currentZone.id !== lastZoneLabel) {
+      lastZoneLabel = currentZone.id;
+      const match = PRESETS.find((p) => p.id === currentZone.id);
+      if (match) {
+        hud.setCaption(
+          `${match.key.padStart(2, '0')} • ${match.label.toUpperCase()}`,
+          match.title,
+          match.subtitle
+        );
+        hud.setActiveNav(match.id);
+      } else {
+        hud.setCaption(`ZONE • ${currentZone.label.toUpperCase()}`, currentZone.label, 'Exploring Hidden Forest Fortress');
+      }
+    }
+
+    const w = env.getWeather();
+    forest.update(dt, elapsed, w);
+    cottage.update(dt, elapsed, w);
+    interior.update(dt, elapsed);
+    basement.update(dt, elapsed);
+    vaults.update(dt, elapsed, env.getTelemetry());
+    energy.update(dt, elapsed, w);
+
+    // Rain follows camera & hides inside roofed zones (fixes C10!)
+    rain.update(dt, camera.position, w === 'rain' && !isPointUnderRoof(camera.position));
+
+    interaction.update(director.getMode(), input.getMouseNdc());
+    engine.render();
+  };
+
+  // Deterministic Verification API for Playwright test suite
   window.__FORTRESS__ = {
-    goToPreset: (id, instant = true) => {
+    goToPreset: (id, instant = true, skipRender = false) => {
       director.goToPreset(id, instant);
-      applyZoneVisibility(director.getActivePreset().zone);
-      engine.renderer.shadowMap.needsUpdate = true;
-      engine.render();
+      currentZone = getZoneAt(camera.position);
+      for (let i = 0; i < 30; i++) env.update(0.05, elapsed, currentZone);
+      if (director.getMode() === 'explore') player.interpolateAndApply(1, 0.016, true);
+      engine.requestShadowUpdate();
+      if (!skipRender) renderOnce(0.016);
     },
-    setWeather: (mode) => {
-      applyWeather(mode);
-      engine.renderer.shadowMap.needsUpdate = true;
-      engine.render();
+    setMode: (m, skipRender = false) => {
+      director.setMode(m);
+      if (m === 'explore') player.interpolateAndApply(1, 0.016, true);
+      if (!skipRender) renderOnce(0.016);
     },
-    setXRay: (v) => {
+    setWeather: (mode, skipRender = false) => {
+      env.setWeather(mode, 0);
+      currentZone = getZoneAt(camera.position);
+      for (let i = 0; i < 40; i++) env.update(0.05, elapsed, currentZone);
+      engine.requestShadowUpdate();
+      if (!skipRender) renderOnce(0.016);
+    },
+    setXRay: (v, skipRender = false) => {
       setXRay(v);
-      hemiLight.intensity = v ? 1.15 : (weather === 'noon' ? 0.85 : weather === 'rain' ? 0.52 : 0.72);
-      applyZoneVisibility(director.getActivePreset().zone);
-      engine.render();
+      currentZone = getZoneAt(camera.position);
+      for (let i = 0; i < 40; i++) env.update(0.05, elapsed, currentZone);
+      engine.requestShadowUpdate();
+      if (!skipRender) renderOnce(0.016);
     },
-    setHudVisible: (v) => setHudVisible(v),
+    setHudVisible: (v) => hud.setHudVisible(v),
     setLoopPaused: (p) => {
       loopPaused = Boolean(p);
     },
     capturePng: () => {
-      engine.render();
+      renderOnce(0.016);
       return engine.renderer.domElement.toDataURL('image/png');
     },
     triggerInteract: (name) => {
       if (name === 'gate') return forest.toggleGate();
       if (name === 'frontDoor') return cottage.toggleFrontDoor();
       if (name === 'secretHatch') return interior.toggleHatch();
+      if (name === 'blastDoor') return stairShaft.toggleBlastDoor();
       if (name === 'coldDoor') return vaults.toggleColdDoor();
-      return null;
+      return interaction.trigger();
     },
-    getStats: () => ({
-      preset: director.getActivePreset().id,
-      weather,
-      xray: xrayEnabled,
-      drawCalls: engine.renderer.info.render.calls,
-      triangles: engine.renderer.info.render.triangles,
-    }),
+    setDoorInstant: (id, open) => {
+      const d = registry.doors.find((x) => x.id === id);
+      if (d) d.setInstant(open);
+    },
+    player: {
+      teleport: (x, y, z, yaw = 0, pitch = 0, skipRender = false) => {
+        director.setMode('explore');
+        player.teleport(x, y, z, yaw, pitch);
+        currentZone = getZoneAt(camera.position);
+        for (let i = 0; i < 30; i++) env.update(0.05, elapsed, currentZone);
+        if (!skipRender) renderOnce(0.016);
+      },
+      getState: () => {
+        interaction.update('explore', input.getMouseNdc());
+        return {
+          ...player.getState(),
+          zone: getZoneAt(camera.position).id,
+          weather: env.getWeather(),
+          hovered: interaction.getHovered()?.id || null,
+          hoveredPrompt: interaction.getHovered()?.getPrompt ? interaction.getHovered().getPrompt() : null,
+        };
+      },
+    },
+    sim: (keysArray = [], seconds = 0.5, opts = {}) => {
+      const wasExplore = director.getMode() === 'explore';
+      if (!wasExplore) director.setMode('explore');
+      if (opts.doubleSpace) input.triggerDoubleSpaceVirtual();
+      for (const k of keysArray) input.setKeyVirtual(k, true);
+      if (opts.pressE) {
+        interaction.update('explore', input.getMouseNdc());
+        const msg = interaction.trigger();
+        if (msg) hud.showToast(msg);
+      }
+      const steps = Math.max(1, Math.round(seconds / FIXED_STEP));
+      for (let i = 0; i < steps; i++) {
+        stepFixed(FIXED_STEP);
+        elapsed += FIXED_STEP;
+        input.endFrame();
+      }
+      for (const k of keysArray) input.setKeyVirtual(k, false);
+      player.interpolateAndApply(1, 0.016, true);
+      currentZone = getZoneAt(camera.position);
+      for (let i = 0; i < 15; i++) env.update(0.05, elapsed, currentZone);
+      if (!opts.skipRender) renderOnce(0.016);
+      return window.__FORTRESS__.player.getState();
+    },
+    debug: {
+      lintMap: () => runMapLint({ registry, getTerrainHeight, collisionWorld }),
+      getPatchedMaterials: () => patchedMaterials,
+      getDoors: () => registry.doors.map((d) => ({ id: d.id, open: d.open, progress: +d.progress.toFixed(2), width: d.width })),
+    },
+    getStats: () => {
+      const rs = engine.getRenderStats();
+      return {
+        preset: director.getActivePreset().id,
+        mode: director.getMode(),
+        zone: currentZone.id,
+        weather: env.getWeather(),
+        xray: env.isXRay(),
+        drawCalls: rs.drawCalls,
+        triangles: rs.triangles,
+        lights:
+          registry.lightsByGroup.exterior.length +
+          registry.lightsByGroup.interior.length +
+          registry.lightsByGroup.basement.length,
+        patchedMaterials,
+      };
+    },
   };
 
-  applyWeather('night');
-  onPresetChanged(PRESETS[0]);
-  applyZoneVisibility(PRESETS[0].zone);
-
-  // Render first frame & reveal
-  const clock = new THREE.Clock();
-  let elapsed = 0;
-
-  const animate = () => {
-    requestAnimationFrame(animate);
-    if (loopPaused) return;
-    const dt = Math.min(0.05, clock.getDelta());
-    elapsed += dt;
-
-    director.update(dt, interactables);
-    const activeZone = director.getActivePreset().zone;
-    applyZoneVisibility(activeZone);
-    forest.update(dt, elapsed, weather);
-    cottage.update(dt, elapsed, weather);
-    interior.update(dt, elapsed);
-    basement.update(dt, elapsed);
-    vaults.update(dt, elapsed, telemetry);
-    energy.update(dt, elapsed, weather);
-    rain.update(dt);
-
-    engine.render();
-  };
-
-  // Warm one frame before hiding loader
-  engine.render();
+  // Warm first frame before hiding loader
+  player.interpolateAndApply(1, 0.016, true);
+  renderOnce(0.016);
   loaderFill.style.width = '100%';
   setTimeout(() => loader.classList.add('done'), 260);
-  animate();
+
+  const animate = (ts) => {
+    requestAnimationFrame(animate);
+    timer.update(ts);
+    if (loopPaused) return;
+    const dt = Math.min(0.08, timer.getDelta());
+    elapsed += dt;
+    acc += dt;
+    while (acc >= FIXED_STEP) {
+      stepFixed(FIXED_STEP);
+      acc -= FIXED_STEP;
+    }
+    const alpha = acc / FIXED_STEP;
+    const isExplore = director.getMode() === 'explore';
+    if (!isExplore) director.update(dt);
+    player.interpolateAndApply(alpha, dt, isExplore);
+    renderOnce(dt);
+    input.endFrame();
+  };
+  requestAnimationFrame(animate);
 }
 
 boot().catch((err) => {

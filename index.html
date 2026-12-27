@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b141c'/%3E%3Cpath d='M16 4 L26 20 H20 L24 27 H8 L12 20 H6 Z' fill='%23c9a265'/%3E%3C/svg%3E" />
   <title>Hidden Forest Fortress of Self-Sufficiency — 3D Interactive World</title>
-  <meta name="description" content="Photorealistic 3D interactive exploration of a disguised concrete forest cottage, cozy timber library, massive subterranean bunker, 10-year cold room, battery storage vault, satellite WiFi, and off-grid energy systems." />
+  <meta name="description" content="First-person 3D interactive exploration of a disguised concrete forest cottage, cozy timber library, massive subterranean bunker, 10-year cold room, battery storage vault, satellite WiFi, and off-grid energy systems." />
 </head>
 <body>
   <div id="canvas-container"></div>
@@ -19,11 +20,16 @@
     </div>
   </div>
 
+  <!-- Minecraft-style Sleep Fade Veil -->
+  <div id="sleep-veil" aria-hidden="true">
+    <div class="sleep-text" id="sleep-text">Sleeping until morning…</div>
+  </div>
+
   <!-- Editorial Minimalist HUD -->
   <div id="hud">
     <!-- Top-Left Narrative Caption -->
     <header class="caption-card">
-      <div class="caption-eyebrow" id="hud-eyebrow">01 • NIGHT FOREST EXTERIOR</div>
+      <div class="caption-eyebrow" id="hud-eyebrow">01 • FOREST EXTERIOR</div>
       <h1 class="caption-title" id="hud-title">Hidden in the Deepest Forest</h1>
       <p class="caption-sub" id="hud-sub">Disguised weathered concrete shell behind a mossy boundary wall and wrought-iron gate.</p>
     </header>
@@ -31,21 +37,25 @@
     <!-- Top-Right Compact Utility Controls -->
     <div class="toolbar">
       <div class="btn-group" role="group" aria-label="Lighting & Weather">
-        <button class="tool-btn active" data-weather="night" title="Midnight Reference Match">Night</button>
-        <button class="tool-btn" data-weather="noon" title="Prove canopy blocks daylight">Noon Canopy</button>
-        <button class="tool-btn" data-weather="rain" title="Storm rain, hydro surge & high RPM">Rain</button>
+        <button class="tool-btn active" data-weather="night" title="Moonlit Starry Night">Night</button>
+        <button class="tool-btn" data-weather="noon" title="Daylight Sky & Canopy">Noon</button>
+        <button class="tool-btn" data-weather="rain" title="Overcast Storm & Rain">Rain</button>
       </div>
       <button class="tool-btn" id="btn-xray" title="Toggle Engineering X-Ray [X]">X-Ray</button>
       <div class="btn-group" role="group" aria-label="Camera Mode">
-        <button class="tool-btn active" data-mode="orbit">Orbit</button>
-        <button class="tool-btn" data-mode="walk" title="WASD + Mouse Look">Walk</button>
-        <button class="tool-btn" data-mode="tour">Tour</button>
+        <button class="tool-btn active" data-mode="explore" title="First-Person Walk & Fly [V]">Explore</button>
+        <button class="tool-btn" data-mode="orbit" title="Orbit Camera [V]">Orbit</button>
+        <button class="tool-btn" data-mode="tour" title="Cinematic Tour [V]">Tour</button>
       </div>
+      <button class="tool-btn" id="btn-controls" title="Keyboard Controls [Tab / ?]">Keys</button>
       <button class="tool-btn" id="btn-telemetry" title="Toggle Live Off-Grid Telemetry">Power</button>
       <button class="tool-btn" id="btn-ref" title="Reference Image Comparison [R]">Ref</button>
-      <button class="tool-btn" id="btn-audio" title="Toggle Spatial Soundscape">Sound</button>
+      <button class="tool-btn" id="btn-audio" title="Toggle Spatial Soundscape [M]">Sound</button>
       <button class="tool-btn" id="btn-hide" title="Hide HUD [H]">Hide</button>
     </div>
+
+    <!-- Flight Mode Pill -->
+    <div id="flight-badge" class="flight-badge hidden">FLIGHT • Space Up • Shift+Space Down • Space×2 Land</div>
 
     <!-- Collapsible Live Off-Grid Telemetry Drawer -->
     <aside id="telemetry-panel" class="side-drawer hidden">
@@ -70,6 +80,30 @@
       </div>
       <img id="ref-img" alt="Original Hidden Forest Fortress reference image" />
     </aside>
+
+    <!-- Controls Overlay -->
+    <aside id="controls-modal" class="controls-modal hidden" role="dialog" aria-label="Controls">
+      <div class="drawer-head">
+        <span>Controls — First-Person Explore</span>
+        <button id="controls-close" class="mini-close" aria-label="Close">×</button>
+      </div>
+      <div class="ctrl-row"><kbd>W A S D</kbd><span>Walk / Strafe (or Arrow keys)</span></div>
+      <div class="ctrl-row"><kbd>Mouse</kbd><span>Look around (click to capture, drag fallback)</span></div>
+      <div class="ctrl-row"><kbd>Shift</kbd><span>Sprint (Walk) / Fast Fly</span></div>
+      <div class="ctrl-row"><kbd>Space</kbd><span>Jump (Walk) / Fly Up</span></div>
+      <div class="ctrl-row"><kbd>Space × 2</kbd><span>Toggle Flight Mode</span></div>
+      <div class="ctrl-row"><kbd>Shift + Space</kbd><span>Fly Down</span></div>
+      <div class="ctrl-row"><kbd>Ctrl / C</kbd><span>Crouch (Walk) / Down (Fly)</span></div>
+      <div class="ctrl-row"><kbd>E</kbd><span>Interact (Doors, Sit, Sleep, Lamps, Fire)</span></div>
+      <div class="ctrl-row"><kbd>F</kbd><span>Flashlight</span></div>
+      <div class="ctrl-row"><kbd>1 – 0</kbd><span>Teleport to Zone Preset</span></div>
+      <div class="ctrl-row"><kbd>V</kbd><span>Cycle Explore / Orbit / Tour</span></div>
+      <div class="ctrl-row"><kbd>X / R / H / M</kbd><span>X-Ray / Ref / Hide HUD / Audio</span></div>
+    </aside>
+
+    <!-- First-Person Crosshair & Capture Hint -->
+    <div id="crosshair" class="crosshair" aria-hidden="true"></div>
+    <div id="explore-hint" class="explore-hint">Click to capture mouse • Drag to look • <kbd>Tab</kbd> Controls</div>
 
     <!-- Toast & Interactive Prompt -->
     <div id="interact-prompt" class="interact-pill hidden"></div>

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mulberry32, hash2D, fbm2D } from '../utils/random.js';
 
 import weatheredConcreteUrl from '../assets/textures/tex_weathered_concrete.jpg';
 import woodInteriorUrl from '../assets/textures/tex_wood_interior.jpg';
@@ -11,55 +12,10 @@ import satelliteScreenUrl from '../assets/textures/tex_satellite_screen.jpg';
 import forestBackdropUrl from '../assets/textures/tex_forest_backdrop.jpg';
 import crateStencilsUrl from '../assets/textures/tex_crate_stencils.jpg';
 import referenceThumbUrl from '../assets/textures/reference_thumb.jpg';
+import pineBoughAtlasUrl from '../assets/textures/tex_pine_bough_atlas.png';
+import barkPineTileUrl from '../assets/textures/tex_bark_pine_tile.jpg';
 
 export { referenceThumbUrl };
-
-// Deterministic PRNG for procedural textures
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function () {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function hash2D(x, y, seed = 0) {
-  let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
-  n = (n ^ (n >>> 13)) >>> 0;
-  n = Math.imul(n, 1274126177) >>> 0;
-  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
-}
-
-function valueNoise2D(x, y, seed = 0) {
-  const xi = Math.floor(x);
-  const yi = Math.floor(y);
-  const xf = x - xi;
-  const yf = y - yi;
-  const u = xf * xf * (3 - 2 * xf);
-  const v = yf * yf * (3 - 2 * yf);
-  const a = hash2D(xi, yi, seed);
-  const b = hash2D(xi + 1, yi, seed);
-  const c = hash2D(xi, yi + 1, seed);
-  const d = hash2D(xi + 1, yi + 1, seed);
-  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-}
-
-function fbm2D(x, y, octaves = 4, seed = 0) {
-  let sum = 0;
-  let amp = 0.5;
-  let freq = 1;
-  let norm = 0;
-  for (let i = 0; i < octaves; i++) {
-    sum += valueNoise2D(x * freq, y * freq, seed + i * 31) * amp;
-    norm += amp;
-    amp *= 0.5;
-    freq *= 2;
-  }
-  return sum / norm;
-}
 
 // Always load via Image() so data: URLs work under strict CSP (never fetch)
 function loadImageFromUrl(url) {
@@ -92,7 +48,7 @@ function heightToNormalCanvas(srcCanvas, strength = 2.5, tileable = true) {
   }
 
   const outCanvas = createCanvas(w, h);
-  const oCtx = outCanvas.getContext('2d');
+  const oCtx = outCanvas.getContext('2d', { willReadFrequently: true });
   const outImg = oCtx.createImageData(w, h);
   const dst = outImg.data;
 
@@ -140,7 +96,7 @@ function heightToRoughnessCanvas(srcCanvas, minR = 0.45, maxR = 0.92, invert = t
   const sCtx = srcCanvas.getContext('2d', { willReadFrequently: true });
   const src = sCtx.getImageData(0, 0, w, h).data;
   const outCanvas = createCanvas(w, h);
-  const oCtx = outCanvas.getContext('2d');
+  const oCtx = outCanvas.getContext('2d', { willReadFrequently: true });
   const outImg = oCtx.createImageData(w, h);
   const dst = outImg.data;
   for (let i = 0; i < w * h; i++) {
@@ -225,17 +181,17 @@ export function getArtQuadrantTexture(baseArtMap, col, row) {
 }
 
 // ---------------------------------------------------------------------------
-// Procedural Canvas Generators (for curved, organic, and alpha-tested foliage)
+// Procedural Canvas Generators (fallbacks & organic props)
 // ---------------------------------------------------------------------------
 
 function makeSealedConcreteFloor() {
   const size = 512;
   const c = createCanvas(size, size);
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   const img = ctx.createImageData(size, size);
   const d = img.data;
   const rC = createCanvas(size, size);
-  const rCtx = rC.getContext('2d');
+  const rCtx = rC.getContext('2d', { willReadFrequently: true });
   const rImg = rCtx.createImageData(size, size);
   const rd = rImg.data;
 
@@ -244,17 +200,15 @@ function makeSealedConcreteFloor() {
       const n1 = fbm2D(x / 64, y / 64, 5, 11);
       const n2 = fbm2D(x / 18, y / 18, 3, 29);
       const speck = hash2D(x, y, 77) * 0.08;
-      // Subtle trowel swirl
       const swirl = Math.sin(x * 0.03 + n1 * 4.5) * 0.03 + Math.cos(y * 0.025 + n1 * 4.0) * 0.03;
-      const base = Math.max(0.12, Math.min(0.48, 0.24 + (n1 - 0.5) * 0.16 + (n2 - 0.5) * 0.08 + swirl + speck - 0.04));
+      const base = Math.max(0.14, Math.min(0.48, 0.25 + (n1 - 0.5) * 0.16 + (n2 - 0.5) * 0.08 + swirl + speck - 0.04));
       const idx = (y * size + x) * 4;
       d[idx] = Math.round(base * 255 * 1.04);
       d[idx + 1] = Math.round(base * 255 * 0.99);
       d[idx + 2] = Math.round(base * 255 * 0.91);
       d[idx + 3] = 255;
 
-      // Sealed epoxy sheen variation (0.20..0.46)
-      const rv = Math.round((0.20 + (1 - n1) * 0.22 + n2 * 0.08) * 255);
+      const rv = Math.round((0.24 + (1 - n1) * 0.24 + n2 * 0.08) * 255);
       rd[idx] = rv;
       rd[idx + 1] = rv;
       rd[idx + 2] = rv;
@@ -262,8 +216,7 @@ function makeSealedConcreteFloor() {
     }
   }
   ctx.putImageData(img, 0, 0);
-  // Subtle expansion joint seams
-  ctx.strokeStyle = 'rgba(20, 18, 15, 0.45)';
+  ctx.strokeStyle = 'rgba(20, 18, 15, 0.35)';
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(0, size * 0.5);
@@ -275,7 +228,7 @@ function makeSealedConcreteFloor() {
   rCtx.putImageData(rImg, 0, 0);
   return {
     map: configureTex(new THREE.CanvasTexture(c), { srgb: true }),
-    normalMap: configureTex(new THREE.CanvasTexture(heightToNormalCanvas(c, 1.3, true)), { srgb: false }),
+    normalMap: configureTex(new THREE.CanvasTexture(heightToNormalCanvas(c, 1.1, true)), { srgb: false }),
     roughnessMap: configureTex(new THREE.CanvasTexture(rC), { srgb: false }),
   };
 }
@@ -283,7 +236,7 @@ function makeSealedConcreteFloor() {
 function makeForestSoil() {
   const size = 512;
   const c = createCanvas(size, size);
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   const img = ctx.createImageData(size, size);
   const d = img.data;
   const rand = mulberry32(404);
@@ -292,12 +245,13 @@ function makeForestSoil() {
     for (let x = 0; x < size; x++) {
       const n1 = fbm2D(x / 48, y / 48, 5, 13);
       const n2 = fbm2D(x / 10, y / 10, 3, 41);
-      const moss = Math.max(0, Math.min(1, (fbm2D(x / 36, y / 36, 4, 91) - 0.42) * 2.6));
-      const soilR = 32 + n1 * 24 + n2 * 14;
-      const soilG = 28 + n1 * 20 + n2 * 12;
-      const soilB = 22 + n1 * 14 + n2 * 9;
+      const n3 = hash2D(x, y, 131) * 0.08;
+      const moss = Math.max(0, Math.min(1, (fbm2D(x / 36, y / 36, 4, 91) - 0.38) * 2.4));
+      const soilR = 34 + n1 * 26 + n2 * 16 + n3 * 18;
+      const soilG = 28 + n1 * 21 + n2 * 14 + n3 * 14;
+      const soilB = 20 + n1 * 14 + n2 * 10 + n3 * 10;
       const mossR = 26 + n2 * 18;
-      const mossG = 48 + n1 * 28 + n2 * 18;
+      const mossG = 52 + n1 * 32 + n2 * 20;
       const mossB = 24 + n2 * 12;
       const idx = (y * size + x) * 4;
       d[idx] = Math.round(soilR * (1 - moss) + mossR * moss);
@@ -308,67 +262,76 @@ function makeForestSoil() {
   }
   ctx.putImageData(img, 0, 0);
 
-  // Fallen pine needles and twigs
-  ctx.lineWidth = 1.1;
-  for (let i = 0; i < 650; i++) {
+  // Fallen pine needles, bark chips, and twigs
+  ctx.lineWidth = 1.2;
+  for (let i = 0; i < 1200; i++) {
     const px = rand() * size;
     const py = rand() * size;
     const ang = rand() * Math.PI * 2;
-    const len = 5 + rand() * 12;
-    ctx.strokeStyle = rand() > 0.4 ? 'rgba(62,46,28,0.55)' : 'rgba(34,48,26,0.55)';
+    const len = 5 + rand() * 14;
+    const pick = rand();
+    ctx.strokeStyle = pick > 0.45 ? 'rgba(72,50,30,0.62)' : pick > 0.2 ? 'rgba(34,54,28,0.58)' : 'rgba(92,68,42,0.45)';
     ctx.beginPath();
     ctx.moveTo(px, py);
     ctx.lineTo(px + Math.cos(ang) * len, py + Math.sin(ang) * len);
     ctx.stroke();
   }
+  // Tiny pebbles & leaf bits
+  for (let i = 0; i < 240; i++) {
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(64,62,56,0.45)' : 'rgba(84,56,30,0.45)';
+    ctx.beginPath();
+    ctx.arc(rand() * size, rand() * size, 1.0 + rand() * 2.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   return {
     map: configureTex(new THREE.CanvasTexture(c), { srgb: true }),
-    normalMap: configureTex(new THREE.CanvasTexture(heightToNormalCanvas(c, 3.0, true)), { srgb: false }),
+    normalMap: configureTex(new THREE.CanvasTexture(heightToNormalCanvas(c, 3.2, true)), { srgb: false }),
     roughnessMap: configureTex(new THREE.CanvasTexture(heightToRoughnessCanvas(c, 0.72, 0.98, true)), { srgb: false }),
   };
 }
 
-function makeForestBark() {
+function makeMossStone() {
   const size = 256;
   const c = createCanvas(size, size);
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   const img = ctx.createImageData(size, size);
   const d = img.data;
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      // Deep vertical furrows
-      const ridge = fbm2D(x / 10, y / 44, 5, 7);
-      const moss = Math.max(0, (fbm2D(x / 26, y / 26, 3, 63) - 0.54) * 3.0);
-      const v = ridge * ridge * 0.9 + 0.1;
-      const r = (24 + v * 36) * (1 - moss) + 26 * moss;
-      const g = (20 + v * 30) * (1 - moss) + 46 * moss;
-      const b = (17 + v * 23) * (1 - moss) + 24 * moss;
+      const rock = fbm2D(x / 28, y / 28, 4, 307);
+      const grain = fbm2D(x / 6, y / 6, 3, 509);
+      const moss = Math.max(0, Math.min(1, (fbm2D(x / 22, y / 22, 4, 811) - 0.42) * 3.0));
+      const rR = 54 + rock * 38 + grain * 18;
+      const rG = 56 + rock * 36 + grain * 18;
+      const rB = 54 + rock * 32 + grain * 16;
+      const mR = 28 + grain * 24;
+      const mG = 58 + rock * 34 + grain * 24;
+      const mB = 26 + grain * 14;
       const idx = (y * size + x) * 4;
-      d[idx] = Math.round(r);
-      d[idx + 1] = Math.round(g);
-      d[idx + 2] = Math.round(b);
+      d[idx] = Math.round(rR * (1 - moss) + mR * moss);
+      d[idx + 1] = Math.round(rG * (1 - moss) + mG * moss);
+      d[idx + 2] = Math.round(rB * (1 - moss) + mB * moss);
       d[idx + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
   return {
     map: configureTex(new THREE.CanvasTexture(c), { srgb: true }),
-    normalMap: configureTex(new THREE.CanvasTexture(heightToNormalCanvas(c, 4.2, true)), { srgb: false }),
-    roughnessMap: configureTex(new THREE.CanvasTexture(heightToRoughnessCanvas(c, 0.80, 0.98, true)), { srgb: false }),
+    normalMap: configureTex(new THREE.CanvasTexture(heightToNormalCanvas(c, 3.6, true)), { srgb: false }),
+    roughnessMap: configureTex(new THREE.CanvasTexture(heightToRoughnessCanvas(c, 0.72, 0.98, true)), { srgb: false }),
   };
 }
 
 function makeCognacLeather() {
   const size = 256;
   const c = createCanvas(size, size);
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   const img = ctx.createImageData(size, size);
   const d = img.data;
   const cell = 64;
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      // Diamond tufted pattern
       const u = ((x + y) % cell) / cell - 0.5;
       const v = ((x - y + size * 2) % cell) / cell - 0.5;
       const dist = Math.sqrt(u * u + v * v);
@@ -378,24 +341,24 @@ function makeCognacLeather() {
       const grain = fbm2D(x / 6, y / 6, 3, 21) * 0.16;
       const shade = Math.min(1.0, (0.7 + grain) * pillow * seam * button * (0.85 + 0.18 * (1 - dist * 1.6)));
       const idx = (y * size + x) * 4;
-      d[idx] = Math.round(115 * shade);
-      d[idx + 1] = Math.round(58 * shade);
-      d[idx + 2] = Math.round(30 * shade);
+      d[idx] = Math.round(118 * shade);
+      d[idx + 1] = Math.round(62 * shade);
+      d[idx + 2] = Math.round(32 * shade);
       d[idx + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
   return {
     map: configureTex(new THREE.CanvasTexture(c), { srgb: true }),
-    normalMap: configureTex(new THREE.CanvasTexture(heightToNormalCanvas(c, 3.2, true)), { srgb: false }),
-    roughnessMap: configureTex(new THREE.CanvasTexture(heightToRoughnessCanvas(c, 0.36, 0.68, true)), { srgb: false }),
+    normalMap: configureTex(new THREE.CanvasTexture(heightToNormalCanvas(c, 3.0, true)), { srgb: false }),
+    roughnessMap: configureTex(new THREE.CanvasTexture(heightToRoughnessCanvas(c, 0.38, 0.68, true)), { srgb: false }),
   };
 }
 
 function makeLinenFabric(baseHex = [110, 96, 80]) {
   const size = 256;
   const c = createCanvas(size, size);
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   const img = ctx.createImageData(size, size);
   const d = img.data;
   for (let y = 0; y < size; y++) {
@@ -421,7 +384,7 @@ function makeLinenFabric(baseHex = [110, 96, 80]) {
 function makeStoneHearth() {
   const size = 256;
   const c = createCanvas(size, size);
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.fillStyle = '#2d2925';
   ctx.fillRect(0, 0, size, size);
   const rand = mulberry32(99);
@@ -452,7 +415,7 @@ function makeStoneHearth() {
 function makeCorrugatedSteel() {
   const size = 256;
   const c = createCanvas(size, size);
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   const img = ctx.createImageData(size, size);
   const d = img.data;
   for (let y = 0; y < size; y++) {
@@ -479,7 +442,7 @@ function makeCorrugatedSteel() {
 function makeBiogasRivetedSteel() {
   const size = 512;
   const c = createCanvas(size, size);
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   const img = ctx.createImageData(size, size);
   const d = img.data;
   for (let y = 0; y < size; y++) {
@@ -497,7 +460,6 @@ function makeBiogasRivetedSteel() {
     }
   }
   ctx.putImageData(img, 0, 0);
-  // Panel seam lines & rivets
   ctx.strokeStyle = 'rgba(18,16,14,0.65)';
   ctx.lineWidth = 3;
   for (let i = 0; i < 8; i++) {
@@ -524,15 +486,108 @@ function makeBiogasRivetedSteel() {
   };
 }
 
+// High-detail procedural 2x2 broadleaf oak/beech twig cluster atlas (fallback when Gemini quota hit)
+function makeBroadleafAtlas() {
+  const size = 512;
+  const half = size / 2;
+  const c = createCanvas(size, size);
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.clearRect(0, 0, size, size);
+  const rand = mulberry32(808);
+
+  const drawLeaf = (cx, cy, ang, len, wid, shade) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(ang);
+    const r = Math.round((34 + shade * 38));
+    const g = Math.round((64 + shade * 58));
+    const b = Math.round((28 + shade * 24));
+    const grad = ctx.createLinearGradient(0, 0, len, 0);
+    grad.addColorStop(0, `rgb(${Math.max(10, r - 10)},${Math.max(20, g - 14)},${Math.max(10, b - 6)})`);
+    grad.addColorStop(0.55, `rgb(${r},${g},${b})`);
+    grad.addColorStop(1, `rgb(${Math.min(255, r + 14)},${Math.min(255, g + 16)},${Math.min(255, b + 8)})`);
+    ctx.fillStyle = grad;
+
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    // Lobed oak/beech contour
+    for (let s = 1; s <= 5; s++) {
+      const t = s / 5;
+      const lobe = 1.0 + 0.24 * Math.sin(t * Math.PI * 5);
+      ctx.lineTo(len * t, -wid * Math.sin(t * Math.PI) * lobe);
+    }
+    ctx.lineTo(len + 2, 0);
+    for (let s = 5; s >= 1; s--) {
+      const t = s / 5;
+      const lobe = 1.0 + 0.24 * Math.sin(t * Math.PI * 5);
+      ctx.lineTo(len * t, wid * Math.sin(t * Math.PI) * lobe);
+    }
+    ctx.closePath();
+    ctx.fill();
+    // Midrib vein
+    ctx.strokeStyle = 'rgba(18, 34, 16, 0.5)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(len * 0.9, 0);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  for (let row = 0; row < 2; row++) {
+    for (let col = 0; col < 2; col++) {
+      const ox = col * half + half * 0.5;
+      const oy = row * half + half * 0.5;
+      // Branching twigs radiating inside quadrant
+      for (let b = 0; b < 5; b++) {
+        const ba = (b / 5) * Math.PI * 2 + (rand() - 0.5) * 0.5;
+        const bl = 52 + rand() * 34;
+        const bx1 = ox + Math.cos(ba) * bl;
+        const by1 = oy + Math.sin(ba) * bl;
+        ctx.strokeStyle = '#3b2e22';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(ox, oy);
+        ctx.lineTo(bx1, by1);
+        ctx.stroke();
+
+        for (let l = 0; l < 7; l++) {
+          const t = 0.25 + (l / 7) * 0.78;
+          const lx = ox + (bx1 - ox) * t + (rand() - 0.5) * 14;
+          const ly = oy + (by1 - oy) * t + (rand() - 0.5) * 14;
+          const la = ba + (l % 2 === 0 ? 0.7 : -0.7) + (rand() - 0.5) * 0.5;
+          drawLeaf(lx, ly, la, 30 + rand() * 20, 12 + rand() * 9, rand());
+        }
+      }
+      // Dense center leaves
+      for (let cL = 0; cL < 8; cL++) {
+        drawLeaf(
+          ox + (rand() - 0.5) * 28,
+          oy + (rand() - 0.5) * 28,
+          rand() * Math.PI * 2,
+          28 + rand() * 20,
+          12 + rand() * 8,
+          0.25 + rand() * 0.65
+        );
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 // Alpha-tested realistic serrated fern frond texture
 function makeFernFrondAlpha() {
   const w = 256;
   const h = 512;
   const c = createCanvas(w, h);
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.clearRect(0, 0, w, h);
 
-  // Central rachis stem
   ctx.strokeStyle = '#1b3117';
   ctx.lineWidth = 5;
   ctx.beginPath();
@@ -582,58 +637,15 @@ function makeFernFrondAlpha() {
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   return tex;
 }
 
-// Alpha-tested drooping evergreen pine bough cluster texture
-function makePineBoughAlpha() {
-  const size = 256;
-  const c = createCanvas(size, size);
-  const ctx = c.getContext('2d');
-  ctx.clearRect(0, 0, size, size);
-  const rand = mulberry32(314);
-
-  // Dark radiating twig branches
-  for (let b = 0; b < 9; b++) {
-    const ang = -Math.PI * 0.5 + (b - 4) * 0.28 + (rand() - 0.5) * 0.08;
-    const len = 85 + rand() * 115;
-    const x0 = size * 0.5;
-    const y0 = size * 0.96;
-    const x1 = x0 + Math.cos(ang) * len;
-    const y1 = y0 + Math.sin(ang) * len;
-
-    // Dense needles along each branchlet
-    for (let s = 0; s < 38; s++) {
-      const f = s / 38;
-      const bx = x0 + (x1 - x0) * f;
-      const by = y0 + (y1 - y0) * f;
-      for (const side of [-1, 1]) {
-        const na = ang + side * (0.5 + rand() * 0.65);
-        const nl = (12 + rand() * 22) * (1 - f * 0.4);
-        const gVal = Math.round(32 + rand() * 28 + f * 12);
-        const rVal = Math.round(14 + rand() * 14);
-        const bVal = Math.round(18 + rand() * 16);
-        ctx.strokeStyle = `rgb(${rVal},${gVal},${bVal})`;
-        ctx.lineWidth = 2.6;
-        ctx.beginPath();
-        ctx.moveTo(bx, by);
-        ctx.lineTo(bx + Math.cos(na) * nl, by + Math.sin(na) * nl);
-        ctx.stroke();
-      }
-    }
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-// Soft radial glow sprite for dust, smoke, mist, embers, fireflies
 function makeSoftGlowTexture() {
   const size = 128;
   const c = createCanvas(size, size);
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
   g.addColorStop(0, 'rgba(255,255,255,1)');
   g.addColorStop(0.28, 'rgba(255,255,255,0.65)');
@@ -646,7 +658,6 @@ function makeSoftGlowTexture() {
   return tex;
 }
 
-// Build complete texture bundle (async so Image() decodes cleanly)
 export async function createPBRFactory() {
   const [
     concreteImg,
@@ -659,6 +670,8 @@ export async function createPBRFactory() {
     satScreenImg,
     forestBgImg,
     crateImg,
+    pineAtlasImg,
+    barkTileImg,
   ] = await Promise.all([
     loadImageFromUrl(weatheredConcreteUrl),
     loadImageFromUrl(woodInteriorUrl),
@@ -670,6 +683,8 @@ export async function createPBRFactory() {
     loadImageFromUrl(satelliteScreenUrl),
     loadImageFromUrl(forestBackdropUrl),
     loadImageFromUrl(crateStencilsUrl),
+    loadImageFromUrl(pineBoughAtlasUrl),
+    loadImageFromUrl(barkPineTileUrl),
   ]);
 
   const weatheredConcrete = deriveMapsFromImage(concreteImg, {
@@ -693,10 +708,10 @@ export async function createPBRFactory() {
     tileable: false,
     wrap: THREE.ClampToEdgeWrapping,
   });
-  const framedArtMap = configureTex(new THREE.CanvasTexture(deriveMapsFromImage(artImg, { size: 512, tileable: false }).canvas), {
-    srgb: true,
-    wrap: THREE.ClampToEdgeWrapping,
-  });
+  const framedArtMap = configureTex(
+    new THREE.CanvasTexture(deriveMapsFromImage(artImg, { size: 512, tileable: false }).canvas),
+    { srgb: true, wrap: THREE.ClampToEdgeWrapping }
+  );
   const bunkerConcrete = deriveMapsFromImage(bunkerImg, {
     size: 512,
     normalStrength: 2.3,
@@ -717,9 +732,9 @@ export async function createPBRFactory() {
     invertRough: false,
   });
   const satelliteScreenCanvas = createCanvas(640, 360);
-  satelliteScreenCanvas.getContext('2d').drawImage(satScreenImg, 0, 0, 640, 360);
+  satelliteScreenCanvas.getContext('2d', { willReadFrequently: true }).drawImage(satScreenImg, 0, 0, 640, 360);
   const forestBackdropCanvas = createCanvas(640, 360);
-  forestBackdropCanvas.getContext('2d').drawImage(forestBgImg, 0, 0, 640, 360);
+  forestBackdropCanvas.getContext('2d', { willReadFrequently: true }).drawImage(forestBgImg, 0, 0, 640, 360);
   const forestBackdrop = configureTex(new THREE.CanvasTexture(forestBackdropCanvas), {
     repeatX: 6,
     repeatY: 1,
@@ -735,10 +750,37 @@ export async function createPBRFactory() {
     wrap: THREE.ClampToEdgeWrapping,
   });
 
-  // Procedural companions
+  // AI-generated pine bark tile (seamless!)
+  const forestBark = deriveMapsFromImage(barkTileImg, {
+    size: 512,
+    normalStrength: 4.0,
+    minR: 0.78,
+    maxR: 0.98,
+    tileable: true,
+    wrap: THREE.RepeatWrapping,
+  });
+
+  // AI-generated 2x2 RGBA pine bough atlas (with white bg removed & RGB bleed)
+  const pineAtlasTex = configureTex(new THREE.Texture(pineAtlasImg), {
+    srgb: true,
+    wrap: THREE.ClampToEdgeWrapping,
+    anisotropy: 8,
+  });
+
+  // Single-quadrant bough texture for delicate ivy/moss draping cards
+  const pineBough = pineAtlasTex.clone();
+  pineBough.wrapS = THREE.ClampToEdgeWrapping;
+  pineBough.wrapT = THREE.ClampToEdgeWrapping;
+  pineBough.repeat.set(0.48, 0.48);
+  pineBough.offset.set(0.01, 0.51);
+  pineBough.colorSpace = THREE.SRGBColorSpace;
+  pineBough.needsUpdate = true;
+
+  // High-detail procedural broadleaf atlas + forest floor + moss stone
+  const broadleafAtlas = makeBroadleafAtlas();
   const sealedConcreteFloor = makeSealedConcreteFloor();
   const forestSoil = makeForestSoil();
-  const forestBark = makeForestBark();
+  const mossStone = makeMossStone();
   const cognacLeather = makeCognacLeather();
   const linenTaupe = makeLinenFabric([106, 92, 76]);
   const linenCream = makeLinenFabric([172, 158, 138]);
@@ -746,7 +788,6 @@ export async function createPBRFactory() {
   const corrugatedSteel = makeCorrugatedSteel();
   const biogasSteel = makeBiogasRivetedSteel();
   const fernFrond = makeFernFrondAlpha();
-  const pineBough = makePineBoughAlpha();
   const softGlow = makeSoftGlowTexture();
 
   return {
@@ -763,6 +804,7 @@ export async function createPBRFactory() {
     sealedConcreteFloor,
     forestSoil,
     forestBark,
+    mossStone,
     cognacLeather,
     linenTaupe,
     linenCream,
@@ -771,6 +813,8 @@ export async function createPBRFactory() {
     biogasSteel,
     fernFrond,
     pineBough,
+    pineAtlas: pineAtlasTex,
+    broadleafAtlas,
     softGlow,
     cloneTiled,
     getArtQuadrantTexture,
