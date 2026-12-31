@@ -219,6 +219,31 @@ export function buildMassiveBasement(scene, pbr, getTerrainHeight, registry, act
   addCeilSlab(-16.2, cx0, cz0, cz1);
   addCeilSlab(cx1, 16.2, cz0, cz1);
 
+  // Circular spandrel collar closing the 4 triangular corner holes between square cutout and circular shaft (BASE-3)
+  {
+    const hw = hatch.outerR;
+    const collarShape = new THREE.Shape();
+    collarShape.moveTo(-hw, -hw);
+    collarShape.lineTo(hw, -hw);
+    collarShape.lineTo(hw, hw);
+    collarShape.lineTo(-hw, hw);
+    collarShape.closePath();
+    const hole = new THREE.Path();
+    hole.absarc(0, 0, hatch.innerR, 0, Math.PI * 2, true);
+    collarShape.holes.push(hole);
+    const collarGeo = new THREE.ExtrudeGeometry(collarShape, { depth: 0.4, bevelEnabled: false, curveSegments: 24 });
+    collarGeo.rotateX(Math.PI / 2);
+    const collarMesh = makeMesh(collarGeo, ceilConcMat, {
+      collide: true,
+      cast: true,
+      receive: true,
+      surface: 'concrete',
+      pos: [hatch.cx, ceilY + 0.4, hatch.cz],
+    });
+    group.add(collarMesh);
+    if (registry) registry.addStaticCollider(collarMesh);
+  }
+
   // Outer perimeter walls (castShadow = true blocks light leaks!)
   addBox(group, 32.4, roomH, 0.5, bunkerWallMat, 0, midY, -8.5, { cast: true, surface: 'concrete', registry });
   addBox(group, 32.4, roomH, 0.5, bunkerWallMat, 0, midY, 12.5, { cast: true, surface: 'concrete', registry });
@@ -251,10 +276,10 @@ export function buildMassiveBasement(scene, pbr, getTerrainHeight, registry, act
   });
 
   // -------------------------------------------------------------------------
-  // 2. ZONE 4: MASSIVE GREAT HALL (Lounge shifted clear of spiral stair shaft!)
+  // 2. ZONE 4: MASSIVE GREAT HALL (Lounge shifted clear of spiral stair shaft & column [-7.2,-3.3]! BASE-5)
   // -------------------------------------------------------------------------
   const lX = -7.3;
-  const lZ = -1.2;
+  const lZ = -0.45;
   addBox(group, 4.0, 0.03, 2.8, rugMat, lX + 0.3, floorY + 0.015, lZ, { radius: 0.008, collide: false, cast: false });
 
   // Plush Lounge Sofa A (facing +X toward hall)
@@ -265,7 +290,7 @@ export function buildMassiveBasement(scene, pbr, getTerrainHeight, registry, act
     'Lounge Sofa',
     new THREE.Vector3(lX - 1.42, floorY + 0.44, lZ),
     -Math.PI / 2, // facing +X
-    new THREE.Vector3(lX - 0.65, floorY, lZ),
+    new THREE.Vector3(lX - 0.60, floorY, lZ),
     sofaABase
   );
 
@@ -281,10 +306,10 @@ export function buildMassiveBasement(scene, pbr, getTerrainHeight, registry, act
     sofaBBase
   );
 
-  // Lounge coffee table & side lamp
-  addBox(group, 1.45, 0.08, 0.90, woodMat, lX + 0.3, floorY + 0.48, lZ + 0.15, { radius: RADIUS_FURNITURE, cast: false, surface: 'wood', registry });
+  // Lounge coffee table (shifted +0.25m east for clean exitPos clearance, BASE-6) & side lamp
+  addBox(group, 1.45, 0.08, 0.90, woodMat, lX + 0.55, floorY + 0.48, lZ + 0.15, { radius: RADIUS_FURNITURE, cast: false, surface: 'wood', registry });
   [[-0.6, -0.35], [0.6, -0.35], [-0.6, 0.35], [0.6, 0.35]].forEach(([dx, dz]) => {
-    addBox(group, 0.08, 0.46, 0.08, woodMat, lX + 0.3 + dx, floorY + 0.23, lZ + 0.15 + dz, { radius: 0.01, collide: false, cast: false });
+    addBox(group, 0.08, 0.46, 0.08, woodMat, lX + 0.55 + dx, floorY + 0.23, lZ + 0.15 + dz, { radius: 0.01, collide: false, cast: false });
   });
   addBox(group, 0.55, 0.58, 0.55, woodMat, lX - 1.65, floorY + 0.29, lZ + 1.65, { radius: RADIUS_FURNITURE, cast: false, surface: 'wood', registry });
   const flBulb = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.28, 14), lampEmitMat);
@@ -354,7 +379,7 @@ export function buildMassiveBasement(scene, pbr, getTerrainHeight, registry, act
   // Decorative plants & framed paintings (moved painting off rear bookshelf onto east divider wall! fixes M11)
   addPottedPlant(-9.8, floorY, -3.2, 1.15);
   addPottedPlant(5.6, floorY, -5.8, 1.1);
-  addFramedArt(-10.72, floorY + 1.85, 0.8, 1.5, 1.05, Math.PI / 2, 0, 1);
+  addFramedArt(-10.79, floorY + 1.85, -2.5, 1.5, 1.05, Math.PI / 2, 0, 1);
   addFramedArt(7.78, floorY + 1.9, -0.5, 1.4, 0.95, -Math.PI / 2, 1, 0);
 
   // -------------------------------------------------------------------------
@@ -433,7 +458,7 @@ export function buildMassiveBasement(scene, pbr, getTerrainHeight, registry, act
   const cChair = addBox(group, 0.92, 0.42, 0.92, leatherMat, 10.2, floorY + 0.26, 2.8, { radius: RADIUS_CUSHION, cast: false, surface: 'fabric', registry });
   registerSeat('chair_comfort', 'Lounge Armchair', new THREE.Vector3(10.2, floorY + 0.44, 2.8), -Math.PI / 2, new THREE.Vector3(11.0, floorY, 2.8), cChair);
 
-  addBox(group, 1.4, 0.08, 0.82, woodMat, 12.1, floorY + 0.48, 2.8, { radius: RADIUS_FURNITURE, cast: false, surface: 'wood', registry });
+  addBox(group, 1.4, 0.08, 0.82, woodMat, 12.1, floorY + 0.48, 2.50, { radius: RADIUS_FURNITURE, cast: false, surface: 'wood', registry });
 
   const circadianWin = new THREE.Mesh(
     new THREE.PlaneGeometry(2.1, 1.35),

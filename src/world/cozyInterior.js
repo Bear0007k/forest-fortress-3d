@@ -186,6 +186,32 @@ export function buildCozyInterior(scene, pbr, registry, actions = {}) {
   addFloorSlab(-4.96, hatch.cutX0, hatch.cutZ0, hatch.cutZ1);
   addFloorSlab(hatch.cutX1, 4.96, hatch.cutZ0, hatch.cutZ1);
 
+  // Circular wood collar closing the 4 corner holes between square floor cutout and circular stair shaft (BASE-3)
+  {
+    const hw = (hatch.cutX1 - hatch.cutX0) * 0.5;
+    const hd = (hatch.cutZ1 - hatch.cutZ0) * 0.5;
+    const collarShape = new THREE.Shape();
+    collarShape.moveTo(-hw, -hd);
+    collarShape.lineTo(hw, -hd);
+    collarShape.lineTo(hw, hd);
+    collarShape.lineTo(-hw, hd);
+    collarShape.closePath();
+    const hole = new THREE.Path();
+    hole.absarc(0, 0, hatch.innerR, 0, Math.PI * 2, true);
+    collarShape.holes.push(hole);
+    const collarGeo = new THREE.ExtrudeGeometry(collarShape, { depth: 0.06, bevelEnabled: false, curveSegments: 24 });
+    collarGeo.rotateX(Math.PI / 2);
+    const collarMesh = makeMesh(collarGeo, floorWoodMat, {
+      collide: true,
+      cast: true,
+      receive: true,
+      surface: 'wood',
+      pos: [hatch.cx, floorTopY - 0.002, hatch.cz],
+    });
+    group.add(collarMesh);
+    if (registry) registry.addStaticCollider(collarMesh);
+  }
+
   // Ceiling slab & exposed oak joists
   addBox(group, 9.92, 0.08, 7.52, beamMat, 0, 3.40, 0, { radius: 0.01, surface: 'wood', registry });
   for (let bx = -4.2; bx <= 4.2; bx += 1.4) {
@@ -299,7 +325,7 @@ export function buildCozyInterior(scene, pbr, registry, actions = {}) {
   };
 
   buildBookcase(-4.68, -1.15, 4.6, Math.PI / 2); // Z: -3.45 .. +1.15 (clears hatch at Z=1.51!)
-  buildBookcase(-2.35, -3.48, 4.4, 0);
+  buildBookcase(-2.35, -3.48, 4.2, 0); // X: -4.45 .. -0.25 (clears West bookcase at -4.50, SURF-15)
 
   const bookGeo = new THREE.BoxGeometry(1, 1, 1);
   const bookMat = new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.08 });
@@ -330,8 +356,8 @@ export function buildCozyInterior(scene, pbr, registry, actions = {}) {
   });
   stoneMat.userData.noise = 'stone';
 
-  const fpX = -0.52;
-  const fpZ = -1.85;
+  const fpX = -0.58;
+  const fpZ = -2.15;
   addBox(group, 0.85, 3.05, 1.85, stoneMat, fpX, 1.78, fpZ, { radius: 0.03, surface: 'stone', registry });
   addBox(group, 1.15, 0.14, 2.25, stoneMat, fpX - 0.15, 0.35, fpZ, { radius: 0.03, surface: 'stone', registry });
   addBox(group, 1.02, 0.16, 2.15, beamMat, fpX - 0.12, 1.62, fpZ, { radius: RADIUS_FURNITURE, surface: 'wood', registry });
@@ -442,18 +468,20 @@ export function buildCozyInterior(scene, pbr, registry, actions = {}) {
   addLeatherChair('chair_lib_1', -2.85, -1.65, Math.PI * 0.62);
   addLeatherChair('chair_lib_2', -2.65, 0.35, Math.PI * 0.34);
 
-  // Library Oak Coffee Table + Open Book + Steaming Tea
-  addBox(group, 1.32, 0.07, 0.84, beamMat, -1.78, 0.72, -0.78, { radius: RADIUS_FURNITURE, surface: 'wood', registry });
+  // Library Oak Coffee Table + Open Book + Steaming Tea (nudged clear of stone hearth, SURF-15)
+  const ctX = -2.00;
+  const ctZ = -0.58;
+  addBox(group, 1.32, 0.07, 0.84, beamMat, ctX, 0.72, ctZ, { radius: RADIUS_FURNITURE, surface: 'wood', registry });
   [[-0.56, -0.34], [0.56, -0.34], [-0.56, 0.34], [0.56, 0.34]].forEach(([lx, lz]) => {
-    addBox(group, 0.08, 0.44, 0.08, beamMat, -1.78 + lx, 0.5, -0.78 + lz, { radius: 0.012, collide: false, surface: 'wood' });
+    addBox(group, 0.08, 0.44, 0.08, beamMat, ctX + lx, 0.5, ctZ + lz, { radius: 0.012, collide: false, surface: 'wood' });
   });
   const paperMat = new THREE.MeshStandardMaterial({ color: 0xe9dec8, roughness: 0.9 });
-  addBox(group, 0.24, 0.03, 0.32, paperMat, -1.9, 0.77, -0.82, { radius: 0.006, collide: false, ry: 0.28, rz: 0.06 });
-  addBox(group, 0.24, 0.03, 0.32, paperMat, -1.68, 0.77, -0.76, { radius: 0.006, collide: false, ry: 0.28, rz: -0.06 });
+  addBox(group, 0.24, 0.03, 0.32, paperMat, ctX - 0.12, 0.77, ctZ - 0.04, { radius: 0.006, collide: false, ry: 0.28, rz: 0.06 });
+  addBox(group, 0.24, 0.03, 0.32, paperMat, ctX + 0.10, 0.77, ctZ + 0.02, { radius: 0.006, collide: false, ry: 0.28, rz: -0.06 });
   const tray = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.16, 0.02, 16), brassMat);
-  tray.position.set(-1.55, 0.765, -0.55);
+  tray.position.set(ctX + 0.23, 0.765, ctZ + 0.23);
   const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.038, 0.08, 12), paperMat);
-  mug.position.set(-1.55, 0.815, -0.55);
+  mug.position.set(ctX + 0.23, 0.815, ctZ + 0.23);
   group.add(tray, mug);
   const teaSteam = createPlumeParticles(pbr.softGlow, {
     count: 14,
@@ -464,7 +492,7 @@ export function buildCozyInterior(scene, pbr, registry, actions = {}) {
     height: 0.48,
     speed: 0.35,
   });
-  teaSteam.points.position.set(-1.55, 0.86, -0.55);
+  teaSteam.points.position.set(ctX + 0.23, 0.86, ctZ + 0.23);
   group.add(teaSteam.points);
 
   // Side tables & lamps (consolidated PointLights for performance!)
@@ -472,8 +500,9 @@ export function buildCozyInterior(scene, pbr, registry, actions = {}) {
   addTableLamp('lamp_lib_1', -3.55, 0.9, -2.15, 6.0);
   addBox(group, 0.55, 0.62, 0.55, beamMat, -3.65, 0.59, 0.55, { radius: RADIUS_FURNITURE, surface: 'wood', registry });
   addTableLamp('lamp_lib_2', -3.65, 0.9, 0.55, 0); // emissive only
-  addTableLamp('lamp_mantel', fpX - 0.16, 1.7, fpZ - 0.78, 0);
-  addBox(group, 0.16, 0.26, 0.32, brassMat, fpX - 0.16, 1.82, fpZ, { radius: 0.015, collide: false });
+  // Placed cleanly on exposed mantel ledge (outside chimney breast face fpX - 0.425, SURF-1!)
+  addTableLamp('lamp_mantel', fpX - 0.52, 1.7, fpZ - 0.72, 0);
+  addBox(group, 0.16, 0.26, 0.32, brassMat, fpX - 0.52, 1.82, fpZ, { radius: 0.015, collide: false });
   addFramedPainting(fpX - 0.45, 2.38, fpZ, 1.05, 0.78, -Math.PI / 2, 1, 0);
 
   // -------------------------------------------------------------------------
@@ -623,7 +652,7 @@ export function buildCozyInterior(scene, pbr, registry, actions = {}) {
       label: 'Cottage Bed',
       headPos: new THREE.Vector3(3.88, floorTopY + 0.78, -2.50),
       lyingYaw: Math.PI, // looking toward +Z ceiling
-      exitPos: new THREE.Vector3(2.85, floorTopY, -0.78),
+      exitPos: new THREE.Vector3(2.70, floorTopY, -0.45),
       blanketMesh: blanket,
       blanketBaseY: blanket.position.y,
       proxy: [mattress, blanket, headboard, p1, p2, bedProxy],

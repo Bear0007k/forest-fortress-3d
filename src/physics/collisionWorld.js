@@ -232,6 +232,34 @@ export function createCollisionWorld() {
     return best;
   };
 
+  const checkBvhOverlap = (bvh, seg, radius, threshold, matrixToWorld = null, matrixToLocal = null) => {
+    const workSeg = matrixToLocal
+      ? localSeg.set(seg.start, seg.end).applyMatrix4(matrixToLocal)
+      : tmpSeg.set(seg.start, seg.end);
+    tmpBox.makeEmpty();
+    tmpBox.expandByPoint(workSeg.start);
+    tmpBox.expandByPoint(workSeg.end);
+    tmpBox.expandByScalar(radius + 0.02);
+
+    const worldScale = matrixToWorld ? matrixToWorld.getMaxScaleOnAxis() : 1.0;
+    const localThreshold = threshold / Math.max(worldScale, 0.0001);
+    let overlapped = false;
+
+    bvh.shapecast({
+      intersectsBounds: (box) => !overlapped && box.intersectsBox(tmpBox),
+      intersectsTriangle: (tri) => {
+        if (overlapped) return true;
+        const dist = tri.closestPointToSegment(workSeg, triPt, capPt);
+        if (radius - dist > localThreshold) {
+          overlapped = true;
+          return true;
+        }
+        return false;
+      },
+    });
+    return overlapped;
+  };
+
   /**
    * Move capsule by delta with iterative BVH depenetration + stair step-up.
    */
@@ -248,47 +276,104 @@ export function createCollisionWorld() {
       resolveAll(tmpSeg, capsule.radius, info);
     }
 
-    // Step-up check for stairs, porch step, and thresholds
+    // Step-up check for stairs, porch step, and thresholds (PLAY-1)
+    let steppedUp = false;
     const horizAttempt = Math.hypot(delta.x, delta.z);
-    const horizActual = Math.hypot(tmpSeg.start.x - origStart.x, tmpSeg.start.z - origStart.z);
-    if (allowStepUp && wasGrounded && horizAttempt > 0.002 && horizActual < horizAttempt * 0.72) {
-      const stepSeg = new THREE.Line3(
-        origStart.clone().add(new THREE.Vector3(delta.x, stepUp, delta.z)),
-        origEnd.clone().add(new THREE.Vector3(delta.x, stepUp, delta.z))
-      );
-      const stepInfo = { grounded: false, hitCeiling: false, hit: false };
-      for (let iter = 0; iter < 3; iter++) {
-        resolveAll(stepSeg, capsule.radius, stepInfo);
-      }
-      const stepActual = Math.hypot(stepSeg.start.x - origStart.x, stepSeg.start.z - origStart.z);
-      if (stepActual > horizActual + 0.002) {
-        // Drop back down onto tread surface using a short downward raycast
-        const feetX = stepSeg.start.x;
-        const feetZ = stepSeg.start.z;
-        const probeOrigin = new THREE.Vector3(feetX, origStart.y - capsule.radius + stepUp + 0.05, feetZ);
-        const downHit = raycastFirst(probeOrigin, new THREE.Vector3(0, -1, 0), stepUp + 0.25, []);
-        if (downHit && downHit.distance <= stepUp + 0.12) {
-          const newFeetY = probeOrigin.y - downHit.distance;
-          if (newFeetY >= startFeetY - 0.02 && newFeetY <= startFeetY + stepUp + 0.02) {
-            const dy = newFeetY - startFeetY;
-            tmpSeg.start.set(feetX, origStart.y + dy, feetZ);
-            tmpSeg.end.set(feetX, origEnd.y + dy, feetZ);
-            info.grounded = true;
+    const dirX = horizAttempt > 0.002 ? delta.x / horizAttempt : 0;
+    const dirZ = horizAttempt > 0.002 ? delta.z / horizAttempt : 0;
+    if (allowStepUp && wasGrounded && horizAttempt > 0.002) {
+      const signedActual = (tmpSeg.start.x - origStart.x) * dirX + (tmpSeg.start.z - origStart.z) * dirZ;
+
+      if (signedActual < horizAttempt * 0.72) {
+        const stepSeg = new THREE.Line3(
+          new THREE.Vector3(origStart.x + delta.x, origStart.y + stepUp, origStart.z + delta.z),
+          new THREE.Vector3(origEnd.x + delta.x, origEnd.y + stepUp, origEnd.z + delta.z)
+        );
+        const stepInfo = { grounded: false, hitCeiling: false, hit: false };
+        for (let iter = 0; iter < 4; iter++) {
+          resolveAll(stepSeg, capsule.radius, stepInfo);
+        }
+        const stepSigned = (stepSeg.start.x - origStart.x) * dirX + (stepSeg.start.z - origStart.z) * dirZ;
+
+        if (!stepInfo.hitCeiling && stepSigned > signedActual + 0.002) {
+          // Probe downward at capsule center AND forward rim edge so risers contacted before center clears still climb!
+          const downDir = new THREE.Vector3(0, -1, 0);
+          const probeY = origStart.y - capsule.radius + stepUp + 0.05;
+          const probeOffsets = [0, capsule.radius * 0.55, capsule.radius * 0.85, capsule.radius * 1.02];
+          let bestFeetY = -Infinity;
+          for (let pIdx = 0; pIdx < probeOffsets.length; pIdx++) {
+            const off = probeOffsets[pIdx];
+            const probeOrigin = new THREE.Vector3(
+              stepSeg.start.x + dirX * off,
+              probeY,
+              stepSeg.start.z + dirZ * off
+            );
+            const hit = raycastFirst(probeOrigin, downDir, stepUp + 0.25, []);
+            if (hit && hit.distance <= stepUp + 0.16) {
+              const candY = probeOrigin.y - hit.distance;
+              if (candY >= startFeetY - 0.02 && candY <= startFeetY + stepUp + 0.02 && candY > bestFeetY) {
+                bestFeetY = candY;
+              }
+            }
+          }
+
+          if (bestFeetY > startFeetY + 0.005) {
+            const dy = bestFeetY - startFeetY;
+            const landSeg = new THREE.Line3(
+              new THREE.Vector3(stepSeg.start.x, origStart.y + dy, stepSeg.start.z),
+              new THREE.Vector3(stepSeg.end.x, origEnd.y + dy, stepSeg.end.z)
+            );
+            const landInfo = { grounded: false, hitCeiling: false, hit: false };
+            for (let iter = 0; iter < 3; iter++) {
+              resolveAll(landSeg, capsule.radius, landInfo);
+            }
+            const landSigned = (landSeg.start.x - origStart.x) * dirX + (landSeg.start.z - origStart.z) * dirZ;
+            const landFeetY = landSeg.start.y - capsule.radius;
+            if (!landInfo.hitCeiling && landSigned > signedActual + 0.001 && landFeetY <= startFeetY + stepUp + 0.04) {
+              tmpSeg.start.copy(landSeg.start);
+              tmpSeg.end.copy(landSeg.end);
+              info.grounded = true;
+              info.hit = info.hit || landInfo.hit;
+              steppedUp = true;
+            }
           }
         }
       }
     }
 
-    // Small downward snap probe when walking down stairs / slopes so player doesn't hop off treads!
-    if (allowStepUp && wasGrounded && !info.grounded && delta.y <= 0.01) {
+    // Small downward snap probe when walking down stairs / slopes so player doesn't hop off treads! (PLAY-7)
+    // Skip right after step-up and probe the capsule's leading rim so we never yank the player back off a step/ramp.
+    if (allowStepUp && wasGrounded && !steppedUp && !info.grounded && delta.y <= 0.01) {
       const feetY = tmpSeg.start.y - capsule.radius;
-      const probe = new THREE.Vector3(tmpSeg.start.x, feetY + 0.18, tmpSeg.start.z);
-      const down = raycastFirst(probe, new THREE.Vector3(0, -1, 0), 0.56, []);
-      if (down && down.distance > 0.18 && down.distance <= 0.54) {
-        const snapDrop = down.distance - 0.18;
-        tmpSeg.start.y -= snapDrop;
-        tmpSeg.end.y -= snapDrop;
-        info.grounded = true;
+      const downDir = new THREE.Vector3(0, -1, 0);
+      const probeOffsets = horizAttempt > 0.002 ? [0, capsule.radius * 0.55, capsule.radius * 0.85, capsule.radius * 1.02] : [0];
+      let highestDist = Infinity;
+      let hitAny = false;
+      for (let pIdx = 0; pIdx < probeOffsets.length; pIdx++) {
+        const off = probeOffsets[pIdx];
+        const probe = new THREE.Vector3(tmpSeg.start.x + dirX * off, feetY + 0.18, tmpSeg.start.z + dirZ * off);
+        const down = raycastFirst(probe, downDir, 0.56, []);
+        if (down && down.distance < highestDist) {
+          highestDist = down.distance;
+          hitAny = true;
+        }
+      }
+      if (hitAny && highestDist > 0.18 && highestDist <= 0.54) {
+        const snapDrop = highestDist - 0.18;
+        const snapSeg = new THREE.Line3(
+          new THREE.Vector3(tmpSeg.start.x, tmpSeg.start.y - snapDrop, tmpSeg.start.z),
+          new THREE.Vector3(tmpSeg.end.x, tmpSeg.end.y - snapDrop, tmpSeg.end.z)
+        );
+        const snapInfo = { grounded: false, hitCeiling: false, hit: false };
+        for (let iter = 0; iter < 2; iter++) {
+          resolveAll(snapSeg, capsule.radius, snapInfo);
+        }
+        const horizShift = Math.hypot(snapSeg.start.x - tmpSeg.start.x, snapSeg.start.z - tmpSeg.start.z);
+        if (horizShift < 0.04 && !snapInfo.hitCeiling) {
+          tmpSeg.start.copy(snapSeg.start);
+          tmpSeg.end.copy(snapSeg.end);
+          info.grounded = true;
+        }
       }
     }
 
@@ -307,12 +392,37 @@ export function createCollisionWorld() {
     };
   };
 
-  const isCapsuleBlocked = (capsule) => {
-    tmpSeg.start.copy(capsule.start);
-    tmpSeg.end.copy(capsule.end);
-    const info = { grounded: false, hitCeiling: false, hit: false };
-    resolveAll(tmpSeg, capsule.radius, info);
-    return tmpSeg.start.distanceTo(capsule.start) > 0.025;
+  // Read-only overlap query so opposing surfaces (e.g. floor + low ceiling) never cancel out (PLAY-2)
+  const isCapsuleBlocked = (capsule, threshold = 0.025) => {
+    const r = capsule.radius;
+    if (staticBvh && checkBvhOverlap(staticBvh, capsule, r, threshold)) {
+      return true;
+    }
+    for (let i = 0; i < dynamicEntries.length; i++) {
+      const entry = dynamicEntries[i];
+      entry.mesh.updateMatrixWorld(true);
+      invMat.copy(entry.mesh.matrixWorld).invert();
+      if (checkBvhOverlap(entry.bvh, capsule, r, threshold, entry.mesh.matrixWorld, invMat)) {
+        return true;
+      }
+    }
+    const feetY = capsule.start.y - r;
+    const headY = capsule.end.y + r;
+    for (let i = 0; i < treeTrunks.length; i++) {
+      const tr = treeTrunks[i];
+      if (headY < tr.yMin || feetY > tr.yMax) continue;
+      const dx = capsule.start.x - tr.x;
+      const dz = capsule.start.z - tr.z;
+      const d = Math.hypot(dx, dz);
+      if (tr.r + r - d > threshold) {
+        return true;
+      }
+    }
+    const worldR = Math.hypot(capsule.start.x, capsule.start.z);
+    if (worldR > WORLD_RADIUS - r + threshold) {
+      return true;
+    }
+    return false;
   };
 
   const testDynamicOverlap = (colliderId, capsule) => {

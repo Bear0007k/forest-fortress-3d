@@ -132,7 +132,12 @@ canvas {
 
 #hud.hud-hidden {
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
+}
+
+#hud.hud-hidden * {
+  pointer-events: none !important;
 }
 
 /* Top-Left Narrative Caption */

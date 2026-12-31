@@ -20,7 +20,25 @@ export function createHUD() {
   const flightBadge = document.getElementById('flight-badge');
 
   let hudVisible = true;
+  let currentMode = 'explore';
+  let pointerLockHintWanted = true;
+  let isFlying = false;
   let toastTimer = null;
+
+  const syncOverlayVisibility = () => {
+    if (crosshairEl) {
+      crosshairEl.classList.toggle('hidden', currentMode !== 'explore' || !hudVisible);
+    }
+    if (exploreHintEl) {
+      exploreHintEl.classList.toggle('hidden', currentMode !== 'explore' || !pointerLockHintWanted || !hudVisible);
+    }
+    if (flightBadge) {
+      flightBadge.classList.toggle('hidden', !isFlying || !hudVisible);
+    }
+    if (!hudVisible && promptEl) {
+      promptEl.classList.add('hidden');
+    }
+  };
 
   const showToast = (msg, dur = 2400) => {
     if (!msg || !toastEl) return;
@@ -34,11 +52,7 @@ export function createHUD() {
     hudVisible = Boolean(vis);
     hud?.classList.toggle('hud-hidden', !hudVisible);
     btnShowHud?.classList.toggle('hidden', hudVisible);
-    if (!hudVisible) {
-      crosshairEl?.classList.add('hidden');
-      promptEl?.classList.add('hidden');
-      exploreHintEl?.classList.add('hidden');
-    }
+    syncOverlayVisibility();
   };
 
   const setCaption = (eyebrow, title, subtitle) => {
@@ -69,20 +83,16 @@ export function createHUD() {
   };
 
   const setActiveMode = (mode) => {
+    currentMode = mode;
     document.querySelectorAll('[data-mode]').forEach((b) => {
       b.classList.toggle('active', b.dataset.mode === mode);
     });
-    if (crosshairEl) {
-      crosshairEl.classList.toggle('hidden', mode !== 'explore' || !hudVisible);
-    }
-    if (exploreHintEl) {
-      exploreHintEl.classList.toggle('hidden', mode !== 'explore' || !hudVisible);
-    }
+    syncOverlayVisibility();
   };
 
   const setPointerLockHintVisible = (show) => {
-    if (!exploreHintEl) return;
-    exploreHintEl.classList.toggle('hidden', !show || !hudVisible);
+    pointerLockHintWanted = Boolean(show);
+    syncOverlayVisibility();
   };
 
   const setInteractPrompt = (text, active = false) => {
@@ -99,7 +109,8 @@ export function createHUD() {
   };
 
   const setFlightBadge = (flying) => {
-    flightBadge?.classList.toggle('hidden', !flying || !hudVisible);
+    isFlying = Boolean(flying);
+    syncOverlayVisibility();
   };
 
   const setSleepVeil = (opacity, text = 'Sleeping until morning…') => {

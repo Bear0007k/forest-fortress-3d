@@ -224,6 +224,10 @@ async function boot() {
     hud,
   });
 
+  let currentZone = null;
+  let lastZoneLabel = null;
+  let activePresetIsEnergy = false;
+
   // Camera Director (Explore default + Orbit/Tour + preset teleports)
   director = createCameraDirector({
     camera,
@@ -237,9 +241,16 @@ async function boot() {
         p.subtitle
       );
       hud.setActiveNav(p.id);
+      activePresetIsEnergy = Boolean(p.id && p.id.startsWith('energy_'));
+      lastZoneLabel = getZoneAt(camera.position).id;
       if (p.autoXRay) setXRay(true);
     },
     onModeChanged: (m) => {
+      if (m !== 'explore') {
+        poseController.forceFree();
+      } else {
+        lastZoneLabel = null;
+      }
       hud.setActiveMode(m);
       hud.setPointerLockHintVisible(m === 'explore' && !input.isLocked());
     },
@@ -288,8 +299,8 @@ async function boot() {
   hud.btnShowHud?.addEventListener('click', () => hud.setHudVisible(true));
 
   // Initial state: Night Exterior in Explore Mode
-  let currentZone = getZoneAt(camera.position);
-  let lastZoneLabel = currentZone.id;
+  currentZone = getZoneAt(camera.position);
+  lastZoneLabel = currentZone.id;
   env.setWeather('night', 0);
   director.setMode('explore');
   director.goToPreset('exterior', true);
@@ -298,7 +309,7 @@ async function boot() {
   sky.update(0.016, 0, { camPos: camera.position });
   engine.requestShadowUpdate();
 
-  // Fixed-timestep simulation loop (120 Hz + THREE.Timer — fixes C14!)
+  // Fixed-timestep simulation loop (120 Hz + THREE.Timer — fixes C14 & RUN-1!)
   const FIXED_STEP = 1 / 120;
   const timer = new THREE.Timer();
   let acc = 0;
@@ -316,19 +327,24 @@ async function boot() {
     sky.update(dt, elapsed, { camPos: camera.position });
     env.update(dt, elapsed, currentZone);
 
-    // Update HUD zone caption dynamically when player walks between zones!
+    // Update HUD zone caption dynamically when player walks between zones (CORE-1)
     if (director.getMode() === 'explore' && currentZone.id !== lastZoneLabel) {
       lastZoneLabel = currentZone.id;
-      const match = PRESETS.find((p) => p.id === currentZone.id);
-      if (match) {
-        hud.setCaption(
-          `${match.key.padStart(2, '0')} • ${match.label.toUpperCase()}`,
-          match.title,
-          match.subtitle
-        );
-        hud.setActiveNav(match.id);
+      if (currentZone.id === 'exterior' && activePresetIsEnergy) {
+        // Keep active energy_* subnav & caption while wandering outdoors
       } else {
-        hud.setCaption(`ZONE • ${currentZone.label.toUpperCase()}`, currentZone.label, 'Exploring Hidden Forest Fortress');
+        activePresetIsEnergy = false;
+        const match = PRESETS.find((p) => p.id === currentZone.id);
+        if (match) {
+          hud.setCaption(
+            `${match.key.padStart(2, '0')} • ${match.label.toUpperCase()}`,
+            match.title,
+            match.subtitle
+          );
+          hud.setActiveNav(match.id);
+        } else {
+          hud.setCaption(`ZONE • ${currentZone.label.toUpperCase()}`, currentZone.label, 'Exploring Hidden Forest Fortress');
+        }
       }
     }
 
@@ -468,11 +484,15 @@ async function boot() {
   loaderFill.style.width = '100%';
   setTimeout(() => loader.classList.add('done'), 260);
 
+  // Connect & reset timer AFTER synchronous shader compile / warm frame so first rAF delta is never negative (RUN-1!)
+  timer.connect(document);
+  timer.reset();
+
   const animate = (ts) => {
     requestAnimationFrame(animate);
     timer.update(ts);
     if (loopPaused) return;
-    const dt = Math.min(0.08, timer.getDelta());
+    const dt = Math.max(0, Math.min(0.08, timer.getDelta()));
     elapsed += dt;
     acc += dt;
     while (acc >= FIXED_STEP) {
@@ -492,5 +512,5 @@ async function boot() {
 boot().catch((err) => {
   console.error('Boot failed:', err);
   const sub = document.getElementById('loader-sub');
-  if (sub) sub.textContent = 'Error initializing WebGL: ' + err.message;
+  if (sub) sub.textContent = 'Error initializing WebGL: ' + (err?.message || String(err));
 });

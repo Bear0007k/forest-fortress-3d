@@ -135,6 +135,13 @@ export function createRendererEngine(container) {
   composer.addPass(outputPass);
   composer.addPass(vignettePass);
 
+  const syncComposerSizes = (w, h) => {
+    const dpr = renderer.getPixelRatio();
+    composer.setSize(w, h);
+    bloomPass.setSize(Math.max(1, Math.floor(w * dpr * 0.5)), Math.max(1, Math.floor(h * dpr * 0.5)));
+  };
+  syncComposerSizes(width, height);
+
   // Primary directional moon/sun light (Shadow Caster #1)
   const dirLight = new THREE.DirectionalLight(0x7ba4d1, 1.65);
   dirLight.position.set(-18, 30, 16);
@@ -160,9 +167,7 @@ export function createRendererEngine(container) {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
-    composer.setSize(w, h);
-    // Keep bloom pass consistently half-res on resize (fixes C11)
-    bloomPass.resolution.set(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+    syncComposerSizes(w, h);
   };
   window.addEventListener('resize', onResize);
 

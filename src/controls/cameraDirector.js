@@ -109,7 +109,7 @@ export const PRESETS = [
     pos: [-22.0, 1.85, 6.8],
     target: [-22.0, -0.35, -4.2],
     fov: 52,
-    spawn: [-21.5, null, 7.5, 0.0, -0.06],
+    spawn: [-26.2, null, 4.5, -0.58, -0.10],
     group: 'energy',
   },
   {
@@ -138,7 +138,7 @@ export const ENERGY_SUB_PRESETS = [
     pos: [-22.0, 1.85, 6.8],
     target: [-22.0, -0.35, -4.2],
     fov: 52,
-    spawn: [-21.5, null, 7.5, 0.0, -0.06],
+    spawn: [-26.2, null, 4.5, -0.58, -0.10],
   },
   {
     id: 'energy_wind',
@@ -149,7 +149,7 @@ export const ENERGY_SUB_PRESETS = [
     pos: [12.5, 19.5, -1.5],
     target: [23.0, 26.8, -20.0],
     fov: 52,
-    spawn: [16.8, null, -11.0, -0.32, 0.55],
+    spawn: [16.8, null, -9.2, -0.30, 0.45],
   },
   {
     id: 'energy_solar',
@@ -207,7 +207,18 @@ export function createCameraDirector({ camera, domElement, input, onPresetChange
   let tourTimer = 0;
   let tourIdx = 0;
 
+  controls.addEventListener('start', () => {
+    if (flyState) flyState = null;
+  });
+
   const findPreset = (id) => ALL_PRESETS.find((p) => p.id === id) || PRESETS[0];
+
+  const initOrbitTargetAhead = () => {
+    const dir = new THREE.Vector3();
+    camera.getWorldDirection(dir);
+    controls.target.copy(camera.position).addScaledVector(dir, 5.5);
+    controls.update();
+  };
 
   const setMode = (nextMode) => {
     const valid = ['explore', 'orbit', 'tour'].includes(nextMode) ? nextMode : 'explore';
@@ -218,12 +229,14 @@ export function createCameraDirector({ camera, domElement, input, onPresetChange
       flyState = null;
     } else if (mode === 'orbit') {
       // Orbit around point slightly ahead of camera so transition feels natural
-      const dir = new THREE.Vector3();
-      camera.getWorldDirection(dir);
-      controls.target.copy(camera.position).addScaledVector(dir, 5.5);
-      controls.update();
+      initOrbitTargetAhead();
     } else if (mode === 'tour') {
+      // Initialize target & sync tourIdx so Tour never orbits stale (0,0,0) (PLAY-6)
+      initOrbitTargetAhead();
       tourTimer = 0;
+      const idx = PRESETS.slice(0, 9).findIndex((p) => p.id === activePreset.id);
+      if (idx >= 0) tourIdx = idx;
+      flyState = null;
     }
     if (onModeChanged) onModeChanged(mode);
   };
@@ -231,6 +244,10 @@ export function createCameraDirector({ camera, domElement, input, onPresetChange
   const goToPreset = (id, instant = false) => {
     const p = typeof id === 'string' ? findPreset(id) : id;
     activePreset = p;
+
+    const pIdx = PRESETS.slice(0, 9).findIndex((x) => x.id === p.id);
+    if (pIdx >= 0) tourIdx = pIdx;
+    tourTimer = 0;
 
     if (p.forceOrbit && mode === 'explore') {
       setMode('orbit');
@@ -283,7 +300,12 @@ export function createCameraDirector({ camera, domElement, input, onPresetChange
       controls.target.lerpVectors(flyState.fromTarget, flyState.toTarget, ease);
       camera.fov = flyState.fromFov + (flyState.toFov - flyState.fromFov) * ease;
       camera.updateProjectionMatrix();
-      if (u >= 1) flyState = null;
+      camera.lookAt(controls.target);
+      if (u >= 1) {
+        flyState = null;
+        controls.update();
+      }
+      return;
     }
 
     if (mode === 'orbit') {

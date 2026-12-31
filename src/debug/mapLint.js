@@ -25,12 +25,12 @@ export function runMapLint({ registry, getTerrainHeight, collisionWorld }) {
     }
   }
 
-  // 2. Check seat/bed exit points aren't trapped inside solid geometry
+  // 2. Check seat/bed exit points aren't trapped inside solid geometry (matches real player r=0.30, h=1.80, PLAY-15)
   const testCapsule = (pos) => {
     const cap = {
-      start: new THREE.Vector3(pos.x, pos.y + 0.35, pos.z),
-      end: new THREE.Vector3(pos.x, pos.y + 1.45, pos.z),
-      radius: 0.25,
+      start: new THREE.Vector3(pos.x, pos.y + 0.32, pos.z),
+      end: new THREE.Vector3(pos.x, pos.y + 1.50, pos.z),
+      radius: 0.30,
     };
     return collisionWorld.isCapsuleBlocked(cap);
   };
@@ -83,7 +83,7 @@ export function runMapLint({ registry, getTerrainHeight, collisionWorld }) {
     const origin = new THREE.Vector3(p[0], p[1] + 0.9, p[2]);
     const floorHit = collisionWorld.raycastFirst(origin, new THREE.Vector3(0, -1, 0), 1.6, []);
     const blocked = testCapsule(new THREE.Vector3(p[0], p[1], p[2]));
-    const ok = Boolean(floorHit && floorHit.distance < 1.15 && !blocked);
+    const ok = Boolean(floorHit && floorHit.distance >= 0.70 && floorHit.distance <= 1.15 && !blocked);
     if (!ok) {
       issues.push({
         severity: 'error',

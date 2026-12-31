@@ -160,8 +160,9 @@ export function createEnvironmentManager({ engine, sky, registry, audio, onWeath
   };
 
   const update = (dt, elapsed, zone) => {
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
     if (transition) {
-      transition.t += dt;
+      transition.t += safeDt;
       const u = clamp(transition.t / transition.dur, 0, 1);
       const ease = u * u * (3 - 2 * u);
       const f = transition.from;
@@ -190,18 +191,18 @@ export function createEnvironmentManager({ engine, sky, registry, audio, onWeath
 
     // Subtle storm lightning during rain
     if (weather === 'rain') {
-      lightningTimer -= dt;
+      lightningTimer -= safeDt;
       if (lightningTimer <= 0) {
         lightningTimer = 7.5 + ((Math.sin(elapsed * 3.7) * 0.5 + 0.5) * 8.0);
         lightningPulse = 1.0;
       }
     }
-    lightningPulse = damp(lightningPulse, 0, 9.0, dt);
+    lightningPulse = damp(lightningPulse, 0, 9.0, safeDt);
 
     // Update procedural sky dome
     tmpSunDir.set(20, 44, 16).normalize();
     if (sky) {
-      sky.update(dt, elapsed, {
+      sky.update(safeDt, elapsed, {
         day: curDay,
         overcast: curOvercast,
         sunDir: tmpSunDir,
@@ -210,23 +211,24 @@ export function createEnvironmentManager({ engine, sky, registry, audio, onWeath
       });
     }
 
-    // Fade outdoor sun/moon down to 0 underground so basement never has light bleed (R3!)
-    const isBasement = zone.group === 'basement' && !xrayEnabled;
+    // Fade outdoor sun/moon down to 0 underground so basement & stair shaft never have light bleed (R3!, CORE-6)
+    const isStairShaft = zone.id === 'stairshaft';
+    const isBasement = (zone.group === 'basement' || isStairShaft) && !xrayEnabled;
     const isInterior = zone.group === 'interior' && !xrayEnabled;
     const dirMul = isBasement ? 0.0 : isInterior ? 0.42 : 1.0;
     const hemiMul = isBasement ? 0.14 : isInterior ? 0.48 : 1.0;
 
     engine.dirLight.color.copy(curDirColor);
     engine.dirLight.position.copy(curDirPos);
-    engine.dirLight.intensity = damp(engine.dirLight.intensity, (curDirIntensity + lightningPulse * 2.2) * dirMul, 6, dt);
+    engine.dirLight.intensity = damp(engine.dirLight.intensity, (curDirIntensity + lightningPulse * 2.2) * dirMul, 6, safeDt);
 
     engine.hemiLight.color.copy(curHemiSky);
     engine.hemiLight.groundColor.copy(curHemiGround);
     const targetHemi = (xrayEnabled ? 1.15 : curHemiIntensity + lightningPulse * 0.85) * hemiMul;
-    engine.hemiLight.intensity = damp(engine.hemiLight.intensity, targetHemi, 6, dt);
+    engine.hemiLight.intensity = damp(engine.hemiLight.intensity, targetHemi, 6, safeDt);
 
-    engine.bloomPass.strength = damp(engine.bloomPass.strength, curBloom, 6, dt);
-    engine.renderer.toneMappingExposure = damp(engine.renderer.toneMappingExposure, curExposure, 6, dt);
+    engine.bloomPass.strength = damp(engine.bloomPass.strength, curBloom, 6, safeDt);
+    engine.renderer.toneMappingExposure = damp(engine.renderer.toneMappingExposure, curExposure, 6, safeDt);
 
     // Fog smoothly follows sky horizon outdoors, warm wood haze indoors, cool slate underground
     if (zone.group === 'exterior' || xrayEnabled) {
@@ -235,23 +237,25 @@ export function createEnvironmentManager({ engine, sky, registry, audio, onWeath
       } else {
         tmpFogColor.setHex(zone.fogColor);
       }
-      engine.scene.fog.color.lerp(tmpFogColor, 1 - Math.exp(-4.5 * dt));
-      engine.scene.fog.density = damp(engine.scene.fog.density, xrayEnabled ? 0.0055 : curFogDensityExt, 4.5, dt);
+      engine.scene.fog.color.lerp(tmpFogColor, 1 - Math.exp(-4.5 * safeDt));
+      engine.scene.fog.density = damp(engine.scene.fog.density, xrayEnabled ? 0.0055 : curFogDensityExt, 4.5, safeDt);
       engine.scene.background.copy(engine.scene.fog.color);
     } else {
       tmpFogColor.setHex(zone.fogColor);
-      engine.scene.fog.color.lerp(tmpFogColor, 1 - Math.exp(-5.0 * dt));
-      engine.scene.fog.density = damp(engine.scene.fog.density, zone.fogDensity, 5.0, dt);
+      engine.scene.fog.color.lerp(tmpFogColor, 1 - Math.exp(-5.0 * safeDt));
+      engine.scene.fog.density = damp(engine.scene.fog.density, zone.fogDensity, 5.0, safeDt);
       engine.scene.background.copy(tmpFogColor);
     }
 
     // Smooth per-group PointLight fading (never toggles .visible -> zero shader recompiles! fixes R2)
+    const hatchDoor = registry?.doors?.find((d) => d.id === 'secretHatch');
+    const hatchOpen = Boolean(hatchDoor && (hatchDoor.open || hatchDoor.progress > 0.05));
     const targetExt = xrayEnabled || zone.group === 'exterior' || zone.group === 'interior' ? 1.0 : 0.0;
-    const targetInt = xrayEnabled || zone.group === 'interior' || zone.group === 'exterior' ? 1.0 : 0.25;
-    const targetBase = xrayEnabled || zone.group === 'basement' || zone.id === 'stairshaft' ? 1.0 : 0.0;
-    groupWeights.exterior = damp(groupWeights.exterior, targetExt, 6, dt);
-    groupWeights.interior = damp(groupWeights.interior, targetInt, 6, dt);
-    groupWeights.basement = damp(groupWeights.basement, targetBase, 6, dt);
+    const targetInt = xrayEnabled || zone.group === 'interior' || zone.group === 'exterior' || (isStairShaft && hatchOpen) ? 1.0 : 0.25;
+    const targetBase = xrayEnabled || zone.group === 'basement' || isStairShaft ? 1.0 : 0.0;
+    groupWeights.exterior = damp(groupWeights.exterior, targetExt, 6, safeDt);
+    groupWeights.interior = damp(groupWeights.interior, targetInt, 6, safeDt);
+    groupWeights.basement = damp(groupWeights.basement, targetBase, 6, safeDt);
 
     if (registry && registry.lightsByGroup) {
       for (const gName of ['exterior', 'interior', 'basement']) {
@@ -260,7 +264,8 @@ export function createEnvironmentManager({ engine, sky, registry, audio, onWeath
         for (let i = 0; i < lights.length; i++) {
           const lt = lights[i];
           const mul = lt.userData.userOff ? 0.0 : (lt.userData.dynamicFactor !== undefined ? lt.userData.dynamicFactor : 1.0);
-          lt.intensity = (lt.userData.baseIntensity || 1.0) * w * mul;
+          const shaftOverride = lt.userData.keepLitOnHatchOpen && hatchOpen && zone.id === 'library' ? 1.0 : w;
+          lt.intensity = (lt.userData.baseIntensity || 1.0) * shaftOverride * mul;
         }
       }
     }

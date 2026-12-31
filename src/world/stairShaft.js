@@ -16,8 +16,9 @@ export function buildStairShaft(scene, pbr, registry) {
   const botY = -6.0;
   const totalDrop = topY - botY; // 6.28 m
   const steps = 36;
-  const rise = totalDrop / steps; // 0.1744 m (comfortable human stair rise!)
-  const wallH = totalDrop;
+  const rise = totalDrop / (steps + 1); // 0.1697 m — step 35 sits 1 rise above basement floor (BASE-8)
+  const staveTopY = topY - 0.06; // tuck stave tops cleanly beneath cottage wood slab (BASE-3)
+  const wallH = staveTopY - botY;
   const wallT = outerR - innerR; // 0.12 m
 
   const wallBundle = pbr.cloneTiled(pbr.bunkerConcrete, 2, 2);
@@ -59,7 +60,7 @@ export function buildStairShaft(scene, pbr, registry) {
 
     // South doorway (+Z is 90 degrees): open from 52° to 128° below Y=-3.65
     if (deg > 52 && deg < 128) {
-      const upperH = topY - -3.65;
+      const upperH = staveTopY - -3.65;
       addBox(group, staveW, upperH, wallT, shaftMat, sx, -3.65 + upperH * 0.5, sz, {
         radius: 0.01,
         ry: rotY,
@@ -93,19 +94,20 @@ export function buildStairShaft(scene, pbr, registry) {
     registry,
   });
 
-  // Central steel newel column
-  const newel = makeMesh(new THREE.CylinderGeometry(0.11, 0.11, wallH + 0.2, 14), steelMat, {
+  // Central steel newel column — capped below closed hatch underside (topY - 0.12 = +0.16, BASE-2)
+  const newelH = (topY - 0.12) - botY;
+  const newel = makeMesh(new THREE.CylinderGeometry(0.11, 0.11, newelH, 14), steelMat, {
     collide: true,
     cast: true,
     receive: true,
     surface: 'metal',
-    pos: [cx, botY + wallH * 0.5, cz],
+    pos: [cx, botY + newelH * 0.5, cz],
   });
   group.add(newel);
   if (registry) registry.addStaticCollider(newel);
 
   // 36 spiral treads descending smoothly from East (0°) -> 2 full turns -> South (90° bottom exit!)
-  // Start angle 0° at top (step 0), step angle 22.5° -> step 35 lands at 35*22.5 = 787.5° (~67.5°), next step is floor at 90°!
+  // Visual treads have collide: false; smooth invisible helical ramp collider below ensures effortless climb up & down (BASE-1).
   const railPoints = [];
   for (let i = 0; i < steps; i++) {
     const a = THREE.MathUtils.degToRad(i * 22.5);
@@ -115,15 +117,14 @@ export function buildStairShaft(scene, pbr, registry) {
     const tx = cx + Math.cos(a) * rMid;
     const tz = cz + Math.sin(a) * rMid;
 
-    // Rounded thick wooden tread (easy for capsule step-up & footstep audio!)
+    // Visual thick wooden tread
     addBox(group, treadLen, 0.075, 0.38, treadMat, tx, y - 0.0375, tz, {
       radius: 0.015,
       ry: -a,
       surface: 'wood',
-      collide: true,
+      collide: false,
       cast: false,
       receive: true,
-      registry,
     });
 
     // Subtle warm LED nosing strip on every 3rd step (emissive only, zero extra PointLights!)
@@ -134,14 +135,48 @@ export function buildStairShaft(scene, pbr, registry) {
       group.add(strip);
     }
 
-    railPoints.push(
-      new THREE.Vector3(
-        cx + Math.cos(a) * (innerR - 0.09),
-        y + 0.90,
-        cz + Math.sin(a) * (innerR - 0.09)
-      )
-    );
+    // Start handrail cleanly below closed hatch underside (Y <= topY - 0.10 = +0.18, BASE-2)
+    if (y + 0.90 <= topY - 0.10) {
+      railPoints.push(
+        new THREE.Vector3(
+          cx + Math.cos(a) * (innerR - 0.09),
+          y + 0.90,
+          cz + Math.sin(a) * (innerR - 0.09)
+        )
+      );
+    }
   }
+
+  // Smooth invisible helical ramp collider spanning from tread 0 (0°, topY - rise) to floor exit (810° = 90°, botY)
+  const rampSegs = 72;
+  const maxAngle = THREE.MathUtils.degToRad((steps) * 22.5); // 810° -> South 90° doorway exit
+  const rIn = 0.12;
+  const rOut = innerR;
+  const rampPositions = [];
+  const rampIndices = [];
+  for (let i = 0; i <= rampSegs; i++) {
+    const t = i / rampSegs;
+    const a = t * maxAngle;
+    const y = (topY - rise) + (botY - (topY - rise)) * t;
+    const cosA = Math.cos(a);
+    const sinA = Math.sin(a);
+    rampPositions.push(cx + cosA * rIn, y, cz + sinA * rIn);
+    rampPositions.push(cx + cosA * rOut, y, cz + sinA * rOut);
+    if (i < rampSegs) {
+      const b = i * 2;
+      // Upward-facing winding: (v00, v10, v11) and (v00, v11, v01)
+      rampIndices.push(b, b + 2, b + 3);
+      rampIndices.push(b, b + 3, b + 1);
+    }
+  }
+  const rampGeo = new THREE.BufferGeometry();
+  rampGeo.setAttribute('position', new THREE.Float32BufferAttribute(rampPositions, 3));
+  rampGeo.setIndex(rampIndices);
+  rampGeo.computeVertexNormals();
+  const rampMat = new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide });
+  const rampMesh = makeMesh(rampGeo, rampMat, { collide: true, cast: false, receive: false, surface: 'wood' });
+  group.add(rampMesh);
+  if (registry) registry.addStaticCollider(rampMesh);
 
   // Smooth helical steel handrail
   const railCurve = new THREE.CatmullRomCurve3(railPoints);
@@ -152,6 +187,7 @@ export function buildStairShaft(scene, pbr, registry) {
   // Single warm stairwell illumination PointLight
   const shaftLight = new THREE.PointLight(0xffbe7a, 13, 10, 1.5);
   shaftLight.position.set(cx, -2.9, cz);
+  shaftLight.userData.keepLitOnHatchOpen = true;
   group.add(shaftLight);
   if (registry) registry.registerLight('basement', shaftLight);
 

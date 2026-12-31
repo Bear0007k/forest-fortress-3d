@@ -180,8 +180,8 @@ export function createStreamShader() {
         return mix(mix(hash(i), hash(i+vec2(1.,0.)), u.x), mix(hash(i+vec2(0.,1.)), hash(i+vec2(1.,1.)), u.x), u.y);
       }
       void main() {
-        float n1 = noise(vUv * vec2(26.0, 50.0) + vec2(0.0, -uTime * 0.95));
-        float n2 = noise(vUv * vec2(44.0, 28.0) + vec2(uTime * 0.25, -uTime * 0.55));
+        float n1 = noise(vUv * vec2(26.0, 50.0) + vec2(0.0, uTime * 0.95));
+        float n2 = noise(vUv * vec2(44.0, 28.0) + vec2(uTime * 0.25, uTime * 0.55));
         float shimmer = smoothstep(0.60, 0.92, n1 * 0.58 + n2 * 0.48);
         vec3 base = vec3(0.02, 0.05, 0.08);
         vec3 moonSpec = vec3(0.28, 0.42, 0.54);
@@ -190,6 +190,7 @@ export function createStreamShader() {
       }
     `,
     transparent: true,
+    side: THREE.DoubleSide,
   });
 }
 

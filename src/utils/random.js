@@ -17,10 +17,12 @@ export function clamp(v, min, max) {
 
 // Framerate-independent exponential smoothing
 export function damp(current, target, lambda, dt) {
+  if (!Number.isFinite(dt) || dt <= 0) return current;
   return current + (target - current) * (1 - Math.exp(-lambda * dt));
 }
 
 export function dampAngle(current, target, lambda, dt) {
+  if (!Number.isFinite(dt) || dt <= 0) return current;
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
   if (diff < -Math.PI) diff += Math.PI * 2;
   return current + diff * (1 - Math.exp(-lambda * dt));

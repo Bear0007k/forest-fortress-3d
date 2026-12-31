@@ -28,16 +28,20 @@ export function buildSelfSufficiency(scene, pbr, getTerrainHeight, registry) {
   const damGroup = new THREE.Group();
   damGroup.position.set(-22, 0, -4.2);
 
-  addBox(damGroup, 10.8, 3.6, 1.45, concMat, 0, -0.3, 0, { radius: RADIUS_WALL, surface: 'concrete', registry });
+  // Concrete weir extended down to Y=-2.85 (below riverbed -2.58m), notched at X:[-3.4..+3.4] for Y=+0.72 spillway crest (SURF-3)
+  addBox(damGroup, 6.8, 3.57, 1.45, concMat, 0, -1.065, 0, { radius: RADIUS_WALL, surface: 'concrete', registry });
+  [-4.4, 4.4].forEach((wx) => {
+    addBox(damGroup, 2.0, 4.35, 1.45, concMat, wx, -0.675, 0, { radius: RADIUS_WALL, surface: 'concrete', registry });
+  });
   [-5.2, 5.2].forEach((ax) => {
-    addBox(damGroup, 1.4, 4.4, 2.8, concMat, ax, 0.1, 0.4, { radius: 0.03, surface: 'concrete', registry });
+    addBox(damGroup, 1.4, 4.85, 2.8, concMat, ax, -0.25, 0.4, { radius: 0.03, surface: 'concrete', registry });
   });
 
-  // Animated fog-aware GLSL waterfall aligned cleanly from upper pool crest to plunge pool
+  // Animated fog-aware GLSL waterfall cascading cleanly in front of weir spillway face (Z_local > 0.725!)
   const waterfallMat = createWaterfallShader();
-  const wfPlane = new THREE.Mesh(new THREE.PlaneGeometry(6.8, 2.65), waterfallMat);
-  wfPlane.position.set(0, -0.52, 0.80);
-  wfPlane.rotation.x = -0.14;
+  const wfPlane = new THREE.Mesh(new THREE.PlaneGeometry(6.8, 2.52), waterfallMat);
+  wfPlane.position.set(0, -0.48, 0.96);
+  wfPlane.rotation.x = -0.17;
   damGroup.add(wfPlane);
 
   const streamMat = createStreamShader();

@@ -38,6 +38,15 @@ const ZONES = [
     box: { x0: 7.95, x1: 16.2, y0: -6.5, y1: -1.8, z0: -8.7, z1: 12.7 },
   },
   {
+    id: 'stairshaft',
+    group: 'basement',
+    roofed: true,
+    label: 'Spiral Stair Shaft',
+    fogColor: 0x0f0e0d,
+    fogDensity: 0.009,
+    box: { x0: -5.1, x1: -2.75, y0: -6.1, y1: 0.35, z0: 1.25, z1: 3.65 },
+  },
+  {
     id: 'basement',
     group: 'basement',
     roofed: true,
@@ -45,15 +54,6 @@ const ZONES = [
     fogColor: 0x0b0e12,
     fogDensity: 0.006,
     box: { x0: -16.2, x1: 16.2, y0: -6.5, y1: -1.8, z0: -8.7, z1: 12.7 },
-  },
-  {
-    id: 'stairshaft',
-    group: 'interior',
-    roofed: true,
-    label: 'Spiral Stair Shaft',
-    fogColor: 0x0f0e0d,
-    fogDensity: 0.009,
-    box: { x0: -5.1, x1: -2.75, y0: -6.1, y1: 0.35, z0: 1.25, z1: 3.65 },
   },
   {
     id: 'library',

@@ -11,8 +11,10 @@ export function createInteractionSystem({ camera, registry, collisionWorld, pose
   const origin = new THREE.Vector3();
   const dir = new THREE.Vector3();
   let hovered = null;
+  let lastMode = 'explore';
 
   const update = (mode, mouseNdc) => {
+    lastMode = mode;
     if (poseController.isSleeping()) {
       hovered = null;
       hud?.setInteractPrompt('', false);
@@ -33,7 +35,12 @@ export function createInteractionSystem({ camera, registry, collisionWorld, pose
 
     const maxDist = useCenter ? 2.6 : 22.0;
     const hit = collisionWorld.raycastFirst(origin, dir, maxDist, registry.interactProxies);
-    hovered = hit && hit.interactable ? hit.interactable : null;
+    let candidate = hit && hit.interactable ? hit.interactable : null;
+    // Block seat/bed pose interactions outside Explore mode (CORE-7 / PLAY-5)
+    if (candidate && !useCenter && (candidate.kind === 'seat' || candidate.kind === 'bed')) {
+      candidate = null;
+    }
+    hovered = candidate;
 
     if (hovered) {
       const prompt = hovered.getPrompt ? hovered.getPrompt() : `[E] ${hovered.label}`;
@@ -49,6 +56,9 @@ export function createInteractionSystem({ camera, registry, collisionWorld, pose
       return poseController.standUp();
     }
     if (poseController.isSleeping()) return null;
+    if (hovered && lastMode !== 'explore' && (hovered.kind === 'seat' || hovered.kind === 'bed')) {
+      return null;
+    }
     if (hovered && hovered.action) {
       return hovered.action();
     }

@@ -116,11 +116,13 @@ export function buildCottageExterior(scene, pbr, registry) {
   addBox(group, 1.36, 0.08, 0.56, darkTrimMat, 0.80, 2.48, 3.96, { radius: 0.01, surface: 'wood', registry });
   addBox(group, 1.34, 0.06, 0.62, darkTrimMat, 0.80, 0.26, 3.96, { radius: 0.01, surface: 'wood', registry });
 
-  // Beveled Steep Gable Roof Prism (NO protruding attic block & NO buried dormer — fixes M4 & M5!)
+  // Beveled Steep Gable Roof Prism matching full COTTAGE.W (±5.40) (SURF-4!)
+  const halfSpan = 5.40;
+  const ridgeH = 3.12;
   const gableShape = new THREE.Shape();
-  gableShape.moveTo(-4.85, 0);
-  gableShape.lineTo(4.85, 0);
-  gableShape.lineTo(0, 3.12);
+  gableShape.moveTo(-halfSpan, 0);
+  gableShape.lineTo(halfSpan, 0);
+  gableShape.lineTo(0, ridgeH);
   gableShape.closePath();
   const gableGeo = new THREE.ExtrudeGeometry(gableShape, {
     depth: 8.6,
@@ -140,19 +142,23 @@ export function buildCottageExterior(scene, pbr, registry) {
   group.add(gableMesh);
   if (registry) registry.addStaticCollider(gableMesh);
 
-  // Clean eave soffit filler closing gap between wall top (X=±5.4) and gable base (X=±4.85)
+  // Clean eave soffit filler beneath roof slopes
   addBox(group, 11.2, 0.24, 8.8, darkTrimMat, 0, 4.12, 0, { radius: RADIUS_WALL, surface: 'wood', registry });
 
-  // Main Pitched Mossy Slate Roof Slopes with overhangs
-  const slopeLen = 6.08;
-  const roofAngle = Math.atan2(3.12, 4.85);
-  const slopeLeft = addBox(group, slopeLen, 0.22, 9.7, roofMat, -2.42, 5.76, 0, {
+  // Main Pitched Mossy Slate Roof Slopes meeting cleanly at apex and overhanging walls past ±5.85 (SURF-4)
+  const roofAngle = Math.atan2(ridgeH, halfSpan);
+  const horizRun = halfSpan + 0.45;
+  const slopeLen = Math.hypot(horizRun, horizRun * (ridgeH / halfSpan));
+  const apexY = 4.18 + ridgeH + 0.11;
+  const midX = Math.cos(roofAngle) * slopeLen * 0.5;
+  const midY = apexY - Math.sin(roofAngle) * slopeLen * 0.5;
+  const slopeLeft = addBox(group, slopeLen, 0.22, 9.7, roofMat, -midX, midY, 0, {
     radius: 0.025,
     surface: 'stone',
     rz: roofAngle,
     registry,
   });
-  const slopeRight = addBox(group, slopeLen, 0.22, 9.7, roofMat, 2.42, 5.76, 0, {
+  const slopeRight = addBox(group, slopeLen, 0.22, 9.7, roofMat, midX, midY, 0, {
     radius: 0.025,
     surface: 'stone',
     rz: -roofAngle,
@@ -355,10 +361,10 @@ export function buildCottageExterior(scene, pbr, registry) {
   // Exterior camouflaged micro satellite dish ANCHORED directly on roof slope (fixes M13!)
   const dishX = -2.6;
   const dishZ = -1.5;
-  const slopeYAtDish = 4.18 + 3.12 * (1 - Math.abs(dishX) / 4.85) + 0.08;
+  const slopeYAtDish = 4.18 + 3.12 * (1 - Math.abs(dishX) / 5.40) + 0.08;
   const canopyDishGroup = new THREE.Group();
   canopyDishGroup.position.set(dishX, slopeYAtDish, dishZ);
-  const dishMat = new THREE.MeshStandardMaterial({ color: 0x3b4244, roughness: 0.45, metalness: 0.65 });
+  const dishMat = new THREE.MeshStandardMaterial({ color: 0x3b4244, roughness: 0.45, metalness: 0.65, side: THREE.DoubleSide });
   const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.14, 10), dishMat);
   flange.position.y = 0.02;
   const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.95, 8), dishMat);

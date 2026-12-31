@@ -12,6 +12,7 @@ export function createDoorAnimator({ registry, collisionWorld, audio, rendererEn
     registry.doors.forEach((d) => {
       d.phase = 'idle'; // 'idle' | 'handle' | 'move'
       d.phaseT = 0;
+      d.handleActive = false;
       d.from = d.open ? 1 : 0;
       d.to = d.open ? 1 : 0;
       d.progress = d.open ? 1 : 0;
@@ -23,9 +24,11 @@ export function createDoorAnimator({ registry, collisionWorld, audio, rendererEn
         d.phaseT = 0;
         if (d.handlePivot && d.open) {
           d.phase = 'handle';
+          d.handleActive = true;
           audio?.playDoorSound('latch', d.pitch || 1.0);
         } else {
           d.phase = 'move';
+          d.handleActive = false;
           if (d.type === 'sliding') audio?.playDoorSound('slide', d.pitch || 1.0);
           else audio?.playDoorSound('creak', d.pitch || 1.0);
         }
@@ -37,6 +40,7 @@ export function createDoorAnimator({ registry, collisionWorld, audio, rendererEn
         d.progress = d.open ? 1 : 0;
         d.from = d.to = d.progress;
         d.phase = 'idle';
+        d.handleActive = false;
         applyDoorTransform(d, d.progress, 0);
         rendererEngine?.requestShadowUpdate();
       };
@@ -99,11 +103,11 @@ export function createDoorAnimator({ registry, collisionWorld, audio, rendererEn
 
         const prevProg = d.progress;
         const nextProg = d.from + (d.to - d.from) * easedU;
-        const handleRelax = Math.max(0, 1 - u * 2.5);
+        const handleRelax = d.handleActive ? Math.max(0, 1 - u * 2.5) : 0;
 
         applyDoorTransform(d, nextProg, handleRelax);
 
-        // Capsule safety: never shove player through a wall with a swinging door!
+        // Capsule safety: never shove player through a wall with a swinging door! (PLAY-3)
         if (cap && d.type !== 'double_hinged') {
           let blocked = false;
           for (const lf of d.leaves) {
@@ -113,9 +117,11 @@ export function createDoorAnimator({ registry, collisionWorld, audio, rendererEn
             }
           }
           if (blocked) {
-            const safeProg = prevProg + (d.from - d.to) * 0.025;
+            const safeProg = Math.max(0, Math.min(1, prevProg + (d.from - d.to) * 0.025));
             applyDoorTransform(d, safeProg, 0);
-            d.progress = Math.max(0, Math.min(1, safeProg));
+            d.progress = safeProg;
+            d.open = d.progress > 0.5;
+            d.handleActive = false;
             d.phase = 'idle';
             continue;
           }

@@ -1,3 +1,5 @@
+import * as THREE from 'three';
+
 /**
  * World-wide procedural surface noise & anti-tiling shader patch applied to
  * MeshStandardMaterial / MeshPhysicalMaterial via onBeforeCompile.
@@ -29,7 +31,12 @@ function patchMaterial(mat, presetName) {
   const cfg = PRESETS[presetName];
   if (!cfg || mat.userData.__snPatched) return;
   mat.userData.__snPatched = true;
-  mat.customProgramCacheKey = () => `sn_v1_${presetName}_${mat.map ? 'm' : 'n'}`;
+  const canAntiTile = Boolean(
+    mat.map &&
+    mat.map.wrapS === THREE.RepeatWrapping &&
+    mat.map.wrapT === THREE.RepeatWrapping
+  );
+  mat.customProgramCacheKey = () => `sn_v2_${presetName}_${mat.map ? 'm' : 'n'}_${canAntiTile ? 'r' : 'c'}`;
 
   const prevCompile = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, renderer) => {
@@ -38,7 +45,7 @@ function patchMaterial(mat, presetName) {
     shader.uniforms.uSnScale = { value: cfg.scale };
     shader.uniforms.uSnAlbedo = { value: cfg.albedo };
     shader.uniforms.uSnRough = { value: cfg.rough };
-    shader.uniforms.uSnAntiTile = { value: cfg.antiTile };
+    shader.uniforms.uSnAntiTile = { value: canAntiTile ? cfg.antiTile : 0.0 };
     shader.uniforms.uSnDamp = { value: cfg.dampGround };
 
     // Vertex: compute world position & normal safely (handles InstancedMesh too!)
@@ -110,7 +117,7 @@ function patchMaterial(mat, presetName) {
              vec2 altUv = snRot * vMapUv * 0.43 + vec2(0.31, 0.17);
              vec4 altTex = texture2D(map, altUv);
              float blend = smoothstep(0.32, 0.68, snMacro) * uSnAntiTile;
-             diffuseColor.rgb = mix(diffuseColor.rgb, altTex.rgb * diffuseColor.rgb * 1.45, blend * 0.45);
+             diffuseColor.rgb = mix(diffuseColor.rgb, diffuse * altTex.rgb, blend * 0.45);
            }
          #endif
          diffuseColor.rgb *= 1.0 + (snN - 0.5) * uSnAlbedo + (snMacro - 0.5) * (uSnAlbedo * 0.55);
